@@ -5,3 +5,37 @@ Created by Angelina Christianson and Trenten Moore
 
 Live at: https://globe-project-sigma.vercel.app/ 
 
+## Running it on your laptop
+
+The site has to be opened through a small local web server. **Double-clicking `index.html` won't work**: the page layout appears but nothing works (no globe, dead timeline and buttons), because browsers block the JavaScript modules the site uses when a page comes straight from disk (`file://`).
+
+### One-time setup
+1. Install **Node.js** (the free "LTS" version from https://nodejs.org). Version 18 or newer.
+2. Check it worked: open a terminal and run `node --version`. It should print something like `v22.x.x`.
+
+You don't need `npm install`; the project has no packages to download.
+
+### Every time you work on it
+1. Open a terminal **in the GlobeProject folder** (the one with `index.html` and `package.json`).
+   - IntelliJ / VS Code: use the built-in Terminal tab; it opens in the project folder.
+   - Windows Explorer: open the folder, type `cmd` in the address bar, press Enter.
+2. Start the server:
+   ```
+   npm start
+   ```
+   It prints `GlobeProject running at http://localhost:5173`.
+3. Open **http://localhost:5173** in your browser.
+4. Edit files and **refresh the browser** to see changes; you don't need to restart the server.
+5. When you're done, go back to the terminal and press **Ctrl+C** to stop it.
+
+### If something goes wrong
+- **"Port 5173 is already in use"**: the server is probably already running in another terminal, so just use that one. Or pick another port:
+  - Mac/Linux/Git Bash: `PORT=8080 npm start`
+  - PowerShell: `$env:PORT=8080; npm start`
+  - then open `http://localhost:8080`
+- **"npm is not recognized" / "command not found"**: Node.js isn't installed, or the terminal was open before you installed it. Close the terminal and open a new one.
+- **No globe / nothing responds**: check the address bar. It must start with `http://localhost`, not `file://`. Then open the browser console (F12) for errors.
+- **The page doesn't change after an edit**: make sure you saved the file, then refresh. The server tells the browser not to cache, so a normal refresh is enough.
+
+The server only listens on your own computer (`127.0.0.1`), so nobody else on your Wi-Fi can open it. It's for development only; the live site is hosted by Vercel and doesn't use it.
+

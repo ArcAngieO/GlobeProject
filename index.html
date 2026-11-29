@@ -127,6 +127,8 @@
 <script src="src/data/topoStates50m.js"></script>
 <script src="src/data/countryInfo.js"></script>
 <script src="src/data/places.js"></script>
-<script src="src/js/app.js"></script>
+<!-- three.js ships as ES modules only, so app.js is a module; this maps the bare "three" imports to the vendored copy -->
+<script type="importmap">{"imports":{"three":"./src/vendor/three/three.module.js","three/addons/":"./src/vendor/three/addons/"}}</script>
+<script type="module" src="src/js/app.js"></script>
 </body>
 </html>
