@@ -512,3 +512,22 @@ GlobeProject is a website with an interactive globe that lets you view major eve
 - **Resolved via `git merge` on the command line, not the IDE's hunk-by-hunk tool**, specifically because the conflict touched shared global state (`currentEvent`, `getAIResponse`, `ask`) across a 400+ line diff — a full read of both sides first was necessary to design one coherent dispatcher, not optional.
 - **Tightened the NOAA-routing gate rather than leaving `f.understood`** — a deliberate change to entry 17's logic, not just a passive merge of two sides; explained why in both this entry and `CLAUDE.md` so it isn't mistaken for an oversight later.
 - **NOAA event-search outranks the Groq LLM when both could plausibly answer** (e.g., a clear earthquake/volcano/tsunami question): the NOAA path is free and can't be wrong about whether a record exists, so it should win whenever its narrower domain clearly applies.
+
+---
+
+## 19. Fixed a live Groq model-access error on the deployed chat (2026-11-30) — Angie
+
+**What I asked for**
+- After entry 18 went live on `main`, the deployed chat returned: *"The model `llama-3.3-70b-versatile` does not exist or you do not have access to it."* — the key itself was confirmed working (Groq's dashboard showed it used that day), and a redeploy had already happened.
+
+**What changed**
+- `api/chat.js` — switched `MODEL` from `llama-3.3-70b-versatile` to `llama-3.1-8b-instant`.
+- Checked Groq's live docs first (fetched `console.groq.com/docs/models` again, same day it was checked for entry 15): `llama-3.3-70b-versatile` is still listed under **Production Models**, not Preview or Deprecated — so this isn't the model having been removed/renamed since entry 15. The error message's own wording ("does not exist **or you do not have access to it**") plus the model still existing per the docs points at per-account/per-key model access restrictions on Groq's side (some accounts, especially newer or free-tier ones, don't get every production model unlocked by default) rather than a code bug.
+
+**What checked**
+- `node --check` on the updated `api/chat.js`.
+- Re-confirmed the request shape against the live Groq endpoint (invalid-key test, `401` not a shape/routing error) — unchanged from entry 15/16, so this wasn't a request-format regression.
+- **Not checked, and can't check myself:** whether `llama-3.1-8b-instant` actually works with this specific key — I have no access to it. This is a best-guess fix (smaller, more commonly unrestricted model) based on the error's own wording, not a confirmed diagnosis. Asked the user to verify after redeploying, and pointed them at `console.groq.com`'s Playground model dropdown and `GET /openai/v1/models` as ways to see exactly which models their key can actually use, in case this guess is also wrong.
+
+**Decisions**
+- **Picked a smaller model as the fix rather than debugging Groq-side account permissions**, since I have no access to the user's Groq account/console to diagnose the restriction directly — fastest path back to a working deploy, at the cost of lower answer quality than the 70B model this session originally chose and tested against.

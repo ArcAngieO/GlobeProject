@@ -11,7 +11,13 @@
 // OpenAI-compatible (POST /openai/v1/chat/completions, Bearer auth), so this is the same shape
 // you'd use for any OpenAI-compatible provider.
 
-const MODEL = "llama-3.3-70b-versatile"; // Groq's quickstart default; openai/gpt-oss-120b is their other current flagship
+// Groq's docs still list llama-3.3-70b-versatile as production, but this account's key got
+// "does not exist or you do not have access to it" from it -- Groq restricts some models per
+// account/key even when the key works fine otherwise. llama-3.1-8b-instant is a smaller model
+// that's reliably available on free accounts; switch back to a 70B-class model if/when console.groq.com
+// confirms this key has access to one (check the Playground's model dropdown, or GET
+// https://api.groq.com/openai/v1/models with the key to see exactly what it's allowed to use).
+const MODEL = "llama-3.1-8b-instant";
 
 // Ceiling on how long a single reply is allowed to be (tokens, roughly ~4 chars each). This is a
 // cap, not a target. Raise it if replies are getting cut off mid-sentence; lower it to bound
