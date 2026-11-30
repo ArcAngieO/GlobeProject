@@ -5,6 +5,10 @@ Created by Angelina Christianson and Trenten Moore
 
 Live at: https://globe-project-sigma.vercel.app/ 
 
+Pages:
+- **Explore** (`index.html`): the event globe and timeline.
+- **Weather** (`weather.html`): live global weather (wind at four heights, temperature, rain, clouds, pressure, humidity, snow, storm energy) from NOAA's GFS forecast model, up to 16 days ahead, plus NASA satellite imagery. Everything downloads straight from NOAA and NASA in your browser, so there's no server and no cost.
+
 ## Running it on your laptop
 
 The site has to be opened through a small local web server. **Double-clicking `index.html` won't work**: the page layout appears but nothing works (no globe, dead timeline and buttons), because browsers block the JavaScript modules the site uses when a page comes straight from disk (`file://`).
