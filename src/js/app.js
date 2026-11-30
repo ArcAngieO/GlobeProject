@@ -1,4 +1,10 @@
-"use strict";
+// ES module (see the importmap in index.html): three.js only ships as modules.
+// The classic scripts loaded before this one (d3, topojson, TOPO, EARTH, COUNTRY_INFO, PLACES)
+// are still plain globals.
+import * as THREE from "three";
+import {LineSegments2} from "three/addons/lines/LineSegments2.js";
+import {LineSegmentsGeometry} from "three/addons/lines/LineSegmentsGeometry.js";
+import {LineMaterial} from "three/addons/lines/LineMaterial.js";
 /* =====================================================================
    PLACEHOLDER DATA — swap these functions for real datasets / APIs.
    ===================================================================== */
@@ -66,13 +72,15 @@ const clampYear=y=>Math.max(1990,Math.min(2026,y));
 const yearStr=y=>y<0?`${-y} BCE`:y<1000?`${y} CE`:`${y}`;
 
 /* =====================================================================
-   GLOBE v3 — 2D canvas, deep zoom.
-   Ideas borrowed from cambecc/earth (MIT): d3 orthographic projection
-   with proper horizon clipping, Natural Earth TopoJSON at 110m/50m/10m
-   switched by zoom + interaction, animated wind particles with fading
-   trails, and click-to-probe readouts.
+   GLOBE v4 — three.js (WebGL), orthographic camera, deep zoom.
+   The globe is a unit sphere in a Group whose matrix is the view rotation
+   below, seen through an OrthographicCamera, so it looks exactly like the
+   old d3 orthographic view but every layer is drawn on the GPU.
+   Ideas still borrowed from cambecc/earth (MIT): Natural Earth TopoJSON at
+   110m/50m/10m switched by zoom, animated wind particles with fading
+   trails (still a 2D canvas overlay for now), click-to-probe readouts.
    ===================================================================== */
-const canvas=$("globe"), ctx=canvas.getContext("2d");
+const canvas=$("globe");
 const windCv=$("wind"), wctx=windCv.getContext("2d");
 const QUALITY=Math.min(devicePixelRatio||1,1.25);
 const D2R=Math.PI/180;
@@ -137,38 +145,36 @@ let PX,PY,PZ,PC,PL,PLS,PS,NP;
   for(let i=0;i<NP;i++){PX[i]=tmp[i*6];PY[i]=tmp[i*6+1];PZ[i]=tmp[i*6+2];PC[i]=tmp[i*6+3];PL[i]=tmp[i*6+4];PS[i]=tmp[i*6+5]}
   PLS=new Float32Array(NP);for(let i=0;i<NP;i++)PLS[i]=PL[i]*smoothstep(0.03,0.25,PL[i]);
 }
-const POW=new Float32Array(1024);for(let i=0;i<1024;i++)POW[i]=Math.pow(i/1023,0.6);
-const SPRITES={};
-function sprite(d){
-  const k=Math.round(d*4); if(SPRITES[k])return SPRITES[k];
-  const dd=k/4, n=Math.ceil(dd)+1, off=Math.floor(n/2), w=[];
-  for(let y=0;y<n;y++)for(let x=0;x<n;x++){let acc=0;
-    for(let sy=0;sy<3;sy++)for(let sx=0;sx<3;sx++){const px=x-off+(sx+.5)/3, py=y-off+(sy+.5)/3;
-      const r=Math.hypot(px-.5,py-.5)/dd; acc+=r<.15?1:r>.5?0:1-(r-.15)/.35}
-    w.push(acc/9)}
-  return SPRITES[k]={n,off,w:new Float32Array(w)};
-}
 
-/* ---------- canvases & layout ---------- */
+/* ---------- renderer, camera & layout ---------- */
+// W/H/cx/cy/R are in "QUALITY" device px: they size the 2D wind canvas and drive invert()/projectLL().
+// Rcss is the globe radius in CSS px, which is also how many CSS px one scene unit spans.
 let W=0,H=0,cx=0,cy=0,R=0,Rcss=300,baseR=300;
-const dotCv=document.createElement("canvas"),dotCtx=dotCv.getContext("2d");
-let dotImg,dotBuf,dotU32;
-const htCv=document.createElement("canvas"),htCtx=htCv.getContext("2d");
-let htPattern=null;
+const PR=Math.min(devicePixelRatio||1,2);
+// colours below are written exactly as the old canvas code used them (sRGB values), no colour management
+THREE.ColorManagement.enabled=false;
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});
+renderer.outputColorSpace=THREE.LinearSRGBColorSpace;renderer.setClearColor(0x000000,0);
+const scene=new THREE.Scene();
+const camera=new THREE.OrthographicCamera(-1,1,1,-1,-10,10);
+// every globe layer lives in this group; its matrix is the view rotation (r00..r22 below)
+const globe=new THREE.Group();globe.matrixAutoUpdate=false;scene.add(globe);
+const lineMats=[];
 function radiusFor(d){return Math.tan(Math.asin(1/d))/Math.tan(15*D2R)*innerHeight/2}
 function layout(){
   W=Math.round(innerWidth*QUALITY);H=Math.round(innerHeight*QUALITY);
-  for(const c of [canvas,windCv]){c.width=W;c.height=H;c.style.width=innerWidth+"px";c.style.height=innerHeight+"px"}
-  dotCv.width=htCv.width=W;dotCv.height=htCv.height=H;
-  dotImg=dotCtx.createImageData(W,H);dotBuf=dotImg.data;dotU32=new Uint32Array(dotBuf.buffer);
+  windCv.width=W;windCv.height=H;windCv.style.width=innerWidth+"px";windCv.style.height=innerHeight+"px";
+  renderer.setPixelRatio(PR);renderer.setSize(innerWidth,innerHeight);
+  for(const m of lineMats)m.resolution.set(innerWidth,innerHeight);
   baseR=radiusFor(5.3);cx=W/2;cy=H/2;
-  // halftone tile: staggered dot grid, same tint as the sphere dots
-  const t=document.createElement("canvas"),s=Math.round(6*QUALITY);t.width=s;t.height=s;const tc=t.getContext("2d");
-  tc.fillStyle="rgb(60,165,225)";for(const [x,y] of [[s/4,s/4],[s*3/4,s*3/4]]){tc.beginPath();tc.arc(x,y,1.05*QUALITY,0,7);tc.fill()}
-  htPattern=htCtx.createPattern(t,"repeat");
   updateScale();wclear();
 }
-function updateScale(){Rcss=baseR*view.z;R=Rcss*QUALITY;buildRings(baseR)}
+function updateScale(){
+  Rcss=baseR*view.z;R=Rcss*QUALITY;buildRings(baseR);
+  // orthographic frustum sized so 1 scene unit (the globe radius) = Rcss CSS px: zoom is just this
+  const hw=innerWidth/2/Rcss,hh=innerHeight/2/Rcss;
+  camera.left=-hw;camera.right=hw;camera.top=hh;camera.bottom=-hh;camera.updateProjectionMatrix();
+}
 
 let r00,r01,r02,r10,r11,r12,r20,r21,r22;
 function setRot(){
@@ -183,8 +189,167 @@ function invert(sx,sy){
   return [Math.atan2(x,z)/D2R,Math.asin(clamp(y,-1,1))/D2R];
 }
 function projectLL(lon,lat){const q=rot(vec(lat,lon));return {x:cx+q.x*R,y:cy-q.y*R,z:q.z}}
-const projection=d3.geoOrthographic().clipAngle(90).precision(0.4);
-const path=d3.geoPath(projection,ctx), htPath=d3.geoPath(projection,htCtx);
+
+/* ---------- globe body: dark sphere + fresnel rim + halftone land fill at high zoom ---------- */
+// land mask for the halftone: 50m land rasterised once to an equirectangular texture
+function buildLandTexture(){
+  const c=document.createElement("canvas");c.width=4096;c.height=2048;const x=c.getContext("2d");
+  const pr=d3.geoEquirectangular().scale(2048/Math.PI).translate([2048,1024]);
+  x.fillStyle="#fff";x.beginPath();d3.geoPath(pr,x)(GEO["50m"].land);x.fill();
+  const t=new THREE.CanvasTexture(c);t.wrapS=THREE.RepeatWrapping;t.anisotropy=4;return t;
+}
+const bodyMat=new THREE.ShaderMaterial({
+  uniforms:{uLand:{value:buildLandTexture()},uHt:{value:0},uPR:{value:PR}},
+  vertexShader:`varying vec3 vObj;varying vec3 vN;
+    void main(){vObj=position;vN=normalize(normalMatrix*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader:`uniform sampler2D uLand;uniform float uHt,uPR;varying vec3 vObj;varying vec3 vN;
+    const float PI=3.14159265;
+    void main(){
+      float nz=clamp(vN.z,0.,1.);
+      float a=pow(1.-nz,2.6)*.6;                                     // fresnel rim
+      vec3 col=mix(vec3(0.,6.,15.)/255.,vec3(38.,153.,255.)/255.,a);
+      if(uHt>.01){
+        vec3 p=normalize(vObj);
+        vec2 uv=vec2((atan(p.x,p.z)+PI)/(2.*PI),(asin(clamp(p.y,-1.,1.))+PI*.5)/PI);
+        float land=texture2D(uLand,uv).r;
+        float s=6.*uPR;vec2 q=mod(gl_FragCoord.xy,s);                 // staggered halftone dot grid, in screen px
+        float d=min(length(q-vec2(s*.25)),length(q-vec2(s*.75)));
+        float dotM=1.-smoothstep(1.05*uPR-.6,1.05*uPR+.6,d);
+        float rr=sqrt(max(0.,1.-nz*nz));                              // radial distance from the disc centre
+        float fade=1.-.7*clamp((rr-.55)/.45,0.,1.);
+        col+=uHt*land*(dotM*fade*vec3(60.,165.,225.)/255.+.1*vec3(20.,90.,140.)/255.);
+      }
+      gl_FragColor=vec4(col,1.);
+    }`,
+});
+const body=new THREE.Mesh(new THREE.SphereGeometry(1,160,80),bodyMat);body.renderOrder=0;globe.add(body);
+
+/* ---------- atmosphere halo + scan band (screen-aligned, so not in the rotating group) ---------- */
+const atmoMat=new THREE.ShaderMaterial({
+  uniforms:{uAtmo:{value:1},uBandY:{value:0},uBandH:{value:.2}},
+  vertexShader:`varying vec2 vP;void main(){vP=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader:`uniform float uAtmo,uBandY,uBandH;varying vec2 vP;
+    void main(){
+      float d=length(vP);                       // in globe radii
+      float r=d/1.18;if(r>1.)discard;
+      float v=max(0.,.78-sqrt(max(0.,1.-r*r)));
+      float a=min(1.,pow(v,4.)*1.3)*uAtmo;
+      vec3 c=vec3(51.,166.,255.)/255.*a;
+      if(d<1.){float t=1.-abs(vP.y-uBandY)/uBandH;if(t>0.){c+=vec3(26.,115.,180.)/255.*.22*t;a=max(a,.22*t);}}
+      gl_FragColor=vec4(c,a);                   // premultiplied, added on top ("lighter")
+    }`,
+  transparent:true,depthTest:false,depthWrite:false,
+  blending:THREE.CustomBlending,blendSrc:THREE.OneFactor,blendDst:THREE.OneFactor,blendSrcAlpha:THREE.OneFactor,blendDstAlpha:THREE.OneFactor,
+});
+const atmo=new THREE.Mesh(new THREE.PlaneGeometry(2.36,2.36),atmoMat);atmo.renderOrder=1;scene.add(atmo);
+
+/* ---------- land dots (the fibonacci sphere above) as GPU points ---------- */
+const dotGeo=new THREE.BufferGeometry();
+{const pos=new Float32Array(NP*3);for(let i=0;i<NP;i++){pos[i*3]=PX[i];pos[i*3+1]=PY[i];pos[i*3+2]=PZ[i]}
+  dotGeo.setAttribute("position",new THREE.BufferAttribute(pos,3));
+  dotGeo.setAttribute("aCoast",new THREE.BufferAttribute(PC,1));dotGeo.setAttribute("aLight",new THREE.BufferAttribute(PL,1));
+  dotGeo.setAttribute("aLightS",new THREE.BufferAttribute(PLS,1));dotGeo.setAttribute("aSeed",new THREE.BufferAttribute(PS,1));}
+const dotUniforms={uGrowth:{value:.7},uTime:{value:0},uLights:{value:1},uBaseD:{value:2.5},uPR:{value:PR},uBandK:{value:1},uScan:{value:0},uAlpha:{value:1}};
+function dotMaterial(lightsOnly){return new THREE.ShaderMaterial({
+  defines:lightsOnly?{LIGHTS_ONLY:""}:{},
+  uniforms:{...dotUniforms,uAlpha:{value:1}},
+  vertexShader:`attribute float aCoast,aLight,aLightS,aSeed;
+    uniform float uGrowth,uTime,uLights,uBaseD,uPR,uBandK,uScan,uAlpha;varying vec3 vCol;
+    void main(){
+      vec3 v=(modelMatrix*vec4(position,0.)).xyz;               // rotated unit vector: x,y on screen, z toward viewer
+      float lit=(uLights>.5&&aLight>.03&&aSeed*.9<=uGrowth*1.05)?aLightS:0.;
+      #ifdef LIGHTS_ONLY
+        if(lit<.05||v.z<=0.){gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=0.;return;}
+      #endif
+      float size;
+      if(v.z<=0.){                                              // far side: faint single pixels
+        float k=.07*(1.+v.z)*(.8+.8*aCoast)*200./255.;vCol=vec3(.22,.72,1.)*k;size=1.;
+      }else{
+        #ifdef LIGHTS_ONLY
+          float b=1.6*lit;
+        #else
+          float b=.8+.8*aCoast+(lit>0.?2.2*lit*(.85+.15*sin(uTime*2.+aSeed*60.)):0.);
+        #endif
+        float bd=v.y*uBandK-uScan;if(abs(bd)<.5)b*=1.+.9*exp(-bd*bd*40.);
+        float m=min(1.,lit*1.4+aCoast*.3);
+        float k=b*(.25+.75*pow(v.z,.6))*205./255.;
+        vCol=vec3(.22+.53*m,.72+.23*m,1.)*k;
+        #ifdef LIGHTS_ONLY
+          size=2.4*(1.+lit)*uPR;
+        #else
+          size=(lit>.05?uBaseD*(1.+lit*.5):uBaseD)*uPR;
+        #endif
+      }
+      vCol*=uAlpha;gl_PointSize=size;
+      gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+    }`,
+  fragmentShader:`varying vec3 vCol;
+    void main(){float r=length(gl_PointCoord-.5);                // same soft-disc falloff as the old sprites
+      float w=r<.15?1.:r>.5?0.:1.-(r-.15)/.35;if(w<=0.)discard;
+      gl_FragColor=vec4(vCol*w,1.);}`,
+  transparent:true,depthTest:false,depthWrite:false,blending:THREE.AdditiveBlending,
+})}
+const dots=new THREE.Points(dotGeo,dotMaterial(false));dots.renderOrder=2;dots.frustumCulled=false;globe.add(dots);
+const lightDots=new THREE.Points(dotGeo,dotMaterial(true));lightDots.renderOrder=7;lightDots.frustumCulled=false;globe.add(lightDots);
+
+/* ---------- vector lines (graticule, coastlines, borders, hover) as screen-width GPU lines ---------- */
+// GeoJSON -> flat [x,y,z, x,y,z, ...] segment pairs on a sphere of radius r; long edges are
+// subdivided along the great circle so they hug the surface instead of cutting through it
+function segs(geo,r){
+  const out=[];
+  function arc(a,b){
+    const p=vec(a[1],a[0]),q=vec(b[1],b[0]),d=Math.acos(clamp(p.x*q.x+p.y*q.y+p.z*q.z,-1,1));
+    const n=Math.max(1,Math.ceil(d/D2R));let prev=p;
+    for(let k=1;k<=n;k++){let cur=q;
+      if(n>1){const t=k/n,s=Math.sin(d),A=Math.sin((1-t)*d)/s,B=Math.sin(t*d)/s;cur={x:A*p.x+B*q.x,y:A*p.y+B*q.y,z:A*p.z+B*q.z}}
+      out.push(prev.x*r,prev.y*r,prev.z*r,cur.x*r,cur.y*r,cur.z*r);prev=cur}
+  }
+  const line=c=>{for(let i=1;i<c.length;i++)arc(c[i-1],c[i])};
+  const walk=o=>{if(!o)return;switch(o.type){
+    case "FeatureCollection":o.features.forEach(f=>walk(f.geometry));break;
+    case "Feature":walk(o.geometry);break;
+    case "GeometryCollection":o.geometries.forEach(walk);break;
+    case "LineString":line(o.coordinates);break;
+    case "MultiLineString":case "Polygon":o.coordinates.forEach(line);break;
+    case "MultiPolygon":o.coordinates.forEach(p=>p.forEach(line));break}};
+  walk(geo);return new Float32Array(out);
+}
+// opacity is driven per frame; additive blending = the old canvas "lighter" mode
+function lineMat(color,width,o={}){
+  const m=new LineMaterial({color,linewidth:width,transparent:true,depthWrite:false,depthTest:o.depthTest!==false,blending:THREE.AdditiveBlending});
+  if(o.dash)m.dashed=true;
+  m.resolution.set(innerWidth||1,innerHeight||1);lineMats.push(m);return m;
+}
+function makeLine(pos,mat,order){
+  const g=new LineSegmentsGeometry();g.setPositions(pos);
+  const l=new LineSegments2(g,mat);if(mat.dashed)l.computeLineDistances();
+  l.renderOrder=order;l.frustumCulled=false;l.visible=false;globe.add(l);return l;
+}
+const MAT={
+  grid:lineMat(0x40a6ff,1), gridBack:lineMat(0x40a6ff,1,{depthTest:false}),
+  coastGlow:lineMat(0x5fd8ff,4), coast:lineMat(0xa0ebff,1.1),
+  borders:lineMat(0x78c8ff,.8,{dash:true}), states:lineMat(0x96e1ff,.6,{dash:true}),
+  hoverState:lineMat(0xffffff,1.3), hoverCountry:lineMat(0xffffff,1.7),
+};
+MAT.gridBack.opacity=.035;MAT.hoverState.opacity=.85;MAT.hoverCountry.opacity=.95;
+// built lazily the first time each resolution / step is shown
+const GRID={},MAPL={},STATEL={};
+function gridLine(step){return GRID[step]||(GRID[step]=makeLine(segs(graticule(step),1.0008),MAT.grid,3))}
+const gridBack=makeLine(segs(graticule(10),1.0008),MAT.gridBack,3);
+function mapLines(res){
+  if(MAPL[res])return MAPL[res];const g=GEO[res];
+  const coast=segs(g.land,1.0015);
+  return MAPL[res]={coastGlow:makeLine(coast,MAT.coastGlow,4),coast:makeLine(coast,MAT.coast,4),borders:makeLine(segs(g.borders,1.0015),MAT.borders,5)};
+}
+function stateLines(key){return STATEL[key]||(STATEL[key]=GEO_STATES[key]?makeLine(segs(GEO_STATES[key].mesh,1.0015),MAT.states,5):null)}
+let hoverKey="",hoverStateLine=null,hoverCountryLine=null;
+function syncHoverLines(){
+  const k=(hoverCountry?hoverCountry.id+":"+hoverCountry.properties.name:"")+"|"+(hoverState?hoverState.properties.name+":"+hoverState.properties.admin:"");
+  if(k===hoverKey)return;hoverKey=k;
+  for(const l of [hoverStateLine,hoverCountryLine])if(l){globe.remove(l);l.geometry.dispose()}
+  hoverStateLine=hoverState?makeLine(segs(hoverState,1.002),MAT.hoverState,6):null;
+  hoverCountryLine=hoverCountry?makeLine(segs(hoverCountry,1.002),MAT.hoverCountry,6):null;
+}
 
 /* ---------- stars & rings ---------- */
 function drawStars(){
@@ -430,116 +595,49 @@ $("zIn").onclick=()=>zoomBy(1.6);$("zOut").onclick=()=>zoomBy(1/1.6);
 $("zReset").onclick=()=>{view.tz=1;flyTo(12,18);clearProbe()};
 addEventListener("keydown",e=>{if(e.target.tagName==="INPUT"&&e.target.type!=="range")return;if(e.key==="+"||e.key==="=")zoomBy(1.4);if(e.key==="-")zoomBy(1/1.4)});
 
-/* ---------- drawing ---------- */
+/* ---------- drawing: update uniforms / visibility, then one WebGL render ---------- */
 let needsRedraw=true;
-function drawDots(t,alpha,lightsOnly){
-  // bbox of the globe on screen, clipped to the viewport
-  const x0=Math.max(0,Math.floor(cx-R-4)),x1=Math.min(W,Math.ceil(cx+R+4)),y0=Math.max(0,Math.floor(cy-R-4)),y1=Math.min(H,Math.ceil(cy+R+4));
-  if(x1<=x0||y1<=y0)return;
-  for(let y=y0;y<y1;y++)dotU32.fill(0xFF000000,y*W+x0,y*W+x1);
-  const buf=dotBuf, g=G.growth*1.05, baseD=2.5*QUALITY*Math.max(1,Math.sqrt(view.z)), tw2=t*2;
-  const scan=Math.sin(t*0.35)*2.2, bandK=3.2/5.3*view.z, spF=sprite(baseD);
-  const lights=LAYERS.lights;
-  for(let i=0;i<NP;i++){
-    const x=PX[i],y=PY[i],z=PZ[i];
-    const zz=r20*x+r21*y+r22*z;
-    const li=PL[i],sd=PS[i];
-    const lit=(lights&&li>0.03&&sd*0.9<=g)?PLS[i]:0;
-    if(lightsOnly&&lit<0.05)continue;
-    const xx=r00*x+r02*z, yy=r10*x+r11*y+r12*z;
-    const sxp=cx+xx*R, syp=cy-yy*R;
-    if(sxp<x0+4||sxp>=x1-4||syp<y0+4||syp>=y1-4)continue;
-    if(zz<=0){if(lightsOnly)continue;
-      const o=(Math.floor(syp)*W+Math.floor(sxp))*4,k=0.07*(1+zz)*(0.8+0.8*PC[i])*200;
-      buf[o]+=0.22*k;buf[o+1]+=0.72*k;buf[o+2]+=k;continue}
-    let b=lightsOnly?1.6*lit:0.8+0.8*PC[i]+(lit>0?2.2*lit*(0.85+0.15*Math.sin(tw2+sd*60)):0);
-    const bd=yy*bandK-scan;if(bd<0.5&&bd>-0.5)b*=1+0.9*Math.exp(-bd*bd*40);
-    const m=Math.min(1,lit*1.4+PC[i]*.3);
-    const a=0.25+0.75*POW[(zz*1023)|0], sp=lightsOnly?sprite(2.4*QUALITY*(1+lit)):lit>0.05?sprite(baseD*(1+lit*.5)):spF;
-    const k=b*a*205, cr=(0.22+0.53*m)*k, cg=(0.72+0.23*m)*k, cb=k;
-    const px=Math.floor(sxp)-sp.off,py=Math.floor(syp)-sp.off,n=sp.n,w=sp.w;
-    for(let sy=0;sy<n;sy++){let o=((py+sy)*W+px)*4;const wr=sy*n;
-      for(let sx=0;sx<n;sx++,o+=4){const ww=w[wr+sx];if(ww===0)continue;buf[o]+=cr*ww;buf[o+1]+=cg*ww;buf[o+2]+=cb*ww}}
-  }
-  dotCtx.putImageData(dotImg,0,0,x0,y0,x1-x0,y1-y0);
-  ctx.save();ctx.beginPath();ctx.arc(cx,cy,R+2,0,7);ctx.clip();ctx.globalAlpha=alpha;
-  ctx.drawImage(dotCv,x0,y0,x1-x0,y1-y0,x0,y0,x1-x0,y1-y0);ctx.restore();ctx.globalAlpha=1;
-}
-
-/* cached vector map layer: only re-projected when the view actually changes */
-const mapCv=document.createElement("canvas"),mctx=mapCv.getContext("2d");let mapKey="";
-function buildMap(geo,Z,htA,res){
-  if(mapCv.width!==W||mapCv.height!==H){mapCv.width=W;mapCv.height=H}
-  mctx.globalCompositeOperation="source-over";mctx.clearRect(0,0,W,H);mctx.globalCompositeOperation="lighter";
-  projection.clipExtent(null);
-  const P2=g=>{const p=new Path2D();d3.geoPath(projection,p)(g);return p};
-  if(LAYERS.grid){
-    const step=Z<2?10:Z<5?5:Z<12?2:1;
-    mctx.lineWidth=QUALITY;mctx.strokeStyle=`rgba(64,166,255,${Z<2?.19:.13})`;mctx.stroke(P2(graticule(step)));
-    if(Z<1.6){const back=d3.geoOrthographic().clipAngle(90).scale(R).translate([cx,cy]).rotate([-view.lon+180,view.lat]).reflectX(true);
-      const p=new Path2D();d3.geoPath(back,p)(graticule(10));mctx.strokeStyle="rgba(64,166,255,.035)";mctx.stroke(p)}
-  }
-  const landP=P2(geo.land);
-  if(htA>0.01){
-    htCtx.globalCompositeOperation="source-over";htCtx.clearRect(0,0,W,H);
-    htCtx.fillStyle="#fff";htCtx.fill(landP);
-    htCtx.globalCompositeOperation="source-in";htCtx.fillStyle=htPattern;htCtx.fillRect(0,0,W,H);
-    htCtx.globalCompositeOperation="destination-out";
-    const lg=htCtx.createRadialGradient(cx,cy,R*0.55,cx,cy,R);lg.addColorStop(0,"rgba(0,0,0,0)");lg.addColorStop(1,"rgba(0,0,0,.7)");
-    htCtx.fillStyle=lg;htCtx.fillRect(0,0,W,H);
-    mctx.globalAlpha=htA;mctx.drawImage(htCv,0,0);mctx.fillStyle="rgba(20,90,140,.10)";mctx.fill(landP);mctx.globalAlpha=1;
-  }
-  const coastA=0.15+0.65*smoothstep(1,2.2,Z);
-  mctx.lineJoin="round";mctx.strokeStyle=`rgba(95,216,255,${coastA*.22})`;mctx.lineWidth=4*QUALITY;mctx.stroke(landP);
-  mctx.strokeStyle=`rgba(160,235,255,${coastA})`;mctx.lineWidth=1.1*QUALITY;mctx.stroke(landP);
-  if(LAYERS.borders){
-    const bA=0.06+0.32*smoothstep(1,3,Z);
-    mctx.setLineDash([4*QUALITY,3*QUALITY]);mctx.strokeStyle=`rgba(120,200,255,${bA})`;mctx.lineWidth=.8*QUALITY;mctx.stroke(P2(geo.borders));mctx.setLineDash([]);
-    if(Z>2){
-      const sg=GEO_STATES[statesKeyFor(res)];
-      if(sg){
-        const sA=smoothstep(2,4,Z)*.3;
-        mctx.setLineDash([3*QUALITY,2*QUALITY]);mctx.strokeStyle=`rgba(150,225,255,${sA})`;mctx.lineWidth=.6*QUALITY;mctx.stroke(P2(sg.mesh));mctx.setLineDash([]);
-        if(hoverState){mctx.strokeStyle="rgba(255,255,255,.85)";mctx.lineWidth=1.3*QUALITY;mctx.stroke(P2(hoverState))}
-      }
-    }
-    if(hoverCountry){mctx.strokeStyle="rgba(255,255,255,.95)";mctx.lineWidth=1.7*QUALITY;mctx.stroke(P2(hoverCountry))}
-  }
-}
-function drawGlobe(t){
+const show=(o,v)=>{if(o)o.visible=v};
+function renderGlobe(t){
   setRot();
-  projection.scale(R).translate([cx,cy]).rotate([-view.lon,-view.lat]);
-  const Z=view.z, moving=interacting();
-  // resolution switching (earth: 110m while animating, 50m when still; we add 10m for deep zoom)
-  let res=Z<2.2||moving?"110m":"50m";
-  if(Z>7&&!moving){requestHiRes();if(GEO["10m"])res="10m"}
-  const geo=GEO[res]||GEO["110m"];
+  globe.matrix.set(r00,r01,r02,0, r10,r11,r12,0, r20,r21,r22,0, 0,0,0,1);globe.matrixWorldNeedsUpdate=true;
+  const Z=view.z;
+  // resolution switching by zoom (the GPU no longer needs the old "110m while dragging" downgrade)
+  let res=Z<2.2?"110m":"50m";
+  if(Z>7){requestHiRes();if(GEO["10m"])res="10m"}
   activeRes=res;
   const dotA=1-smoothstep(1.25,2.1,Z), htA=1-dotA;
-  ctx.globalCompositeOperation="source-over";ctx.clearRect(0,0,W,H);
-  // body + fresnel rim
-  ctx.fillStyle="rgb(0,6,15)";ctx.beginPath();ctx.arc(cx,cy,R*0.995,0,7);ctx.fill();
-  let g=ctx.createRadialGradient(cx,cy,0,cx,cy,R*0.995);
-  for(let i=0;i<=20;i++){const r=i/20,f=1-Math.sqrt(Math.max(0,1-r*r));g.addColorStop(r,`rgba(38,153,255,${(Math.pow(f,2.6)*.6).toFixed(3)})`)}
-  ctx.fillStyle=g;ctx.fill();
-  ctx.globalCompositeOperation="lighter";
-  // atmosphere (same falloff as the WebGL shader)
-  if(R<Math.hypot(W,H)){g=ctx.createRadialGradient(cx,cy,0,cx,cy,R*1.18);
-    for(let i=0;i<=40;i++){const r=i/40,v=Math.max(0,0.78-Math.sqrt(Math.max(0,1-r*r)));g.addColorStop(r,`rgba(51,166,255,${Math.min(1,Math.pow(v,4)*1.3).toFixed(4)})`)}
-    ctx.fillStyle=g;ctx.beginPath();ctx.arc(cx,cy,R*1.18,0,7);ctx.fill();}
-  // scan band
-  ctx.save();ctx.beginPath();ctx.arc(cx,cy,R,0,7);ctx.clip();
-  const scan=Math.sin(t*0.35)*2.2,bandK=3.2/5.3,by=cy-(scan/bandK)*baseR*QUALITY,bh=baseR*QUALITY*0.16/bandK;
-  const bg=ctx.createLinearGradient(0,by-bh,0,by+bh);bg.addColorStop(0,"rgba(26,115,180,0)");bg.addColorStop(.5,"rgba(26,115,180,.22)");bg.addColorStop(1,"rgba(26,115,180,0)");
-  ctx.fillStyle=bg;ctx.fillRect(0,by-bh,W,2*bh);ctx.restore();
-  // land: sphere dots at low zoom, cross-fading to the cached vector map at high zoom
-  if(dotA>0.01)drawDots(t,dotA,false);
-  const key=[view.lon.toFixed(2),view.lat.toFixed(2),Z.toFixed(3),res,LAYERS.grid,LAYERS.borders,W,H,
-    hoverCountry?hoverCountry.id:"",hoverState?hoverState.properties.name:""].join("|");
-  if(key!==mapKey){buildMap(geo,Z,htA,res);mapKey=key}
-  ctx.drawImage(mapCv,0,0);
-  if(htA>0.01&&LAYERS.lights)drawDots(t,htA,true);
-  ctx.globalCompositeOperation="source-over";
+  const scan=Math.sin(t*0.35)*2.2, bandK=3.2/5.3;
+  // body, atmosphere, scan band
+  bodyMat.uniforms.uHt.value=htA;
+  atmoMat.uniforms.uAtmo.value=R<Math.hypot(W,H)?1:0;
+  atmoMat.uniforms.uBandY.value=(scan/bandK)/Z;atmoMat.uniforms.uBandH.value=0.16/bandK/Z;
+  // land dots at low zoom, lights-only dots over the vector map at high zoom
+  dotUniforms.uGrowth.value=G.growth;dotUniforms.uTime.value=t;dotUniforms.uLights.value=LAYERS.lights?1:0;
+  dotUniforms.uBaseD.value=2.5*Math.max(1,Math.sqrt(Z));dotUniforms.uBandK.value=bandK*Z;dotUniforms.uScan.value=scan;
+  dots.visible=dotA>0.01;dots.material.uniforms.uAlpha.value=dotA;
+  lightDots.visible=htA>0.01&&LAYERS.lights;lightDots.material.uniforms.uAlpha.value=htA;
+  // graticule
+  const step=Z<2?10:Z<5?5:Z<12?2:1;
+  for(const s of [10,5,2,1])show(s===step&&LAYERS.grid?gridLine(s):GRID[s],s===step&&LAYERS.grid);
+  MAT.grid.opacity=Z<2?.19:.13;gridBack.visible=LAYERS.grid&&Z<1.6;
+  // coastlines + country borders for the active resolution only
+  for(const k in MAPL)if(k!==res){const m=MAPL[k];show(m.coastGlow,false);show(m.coast,false);show(m.borders,false)}
+  const ml=mapLines(res);
+  const coastA=0.15+0.65*smoothstep(1,2.2,Z);
+  MAT.coastGlow.opacity=coastA*.22;MAT.coast.opacity=coastA;show(ml.coastGlow,true);show(ml.coast,true);
+  show(ml.borders,LAYERS.borders);MAT.borders.opacity=0.06+0.32*smoothstep(1,3,Z);
+  // dashes are in scene units (1 unit = Rcss CSS px), so rescale them to stay 4px/3px on screen
+  MAT.borders.dashSize=4/Rcss;MAT.borders.gapSize=3/Rcss;MAT.states.dashSize=3/Rcss;MAT.states.gapSize=2/Rcss;
+  // state/province borders past 2x zoom
+  const sk=statesKeyFor(res),showStates=LAYERS.borders&&Z>2;
+  for(const k in STATEL)if(k!==sk)show(STATEL[k],false);
+  if(showStates)show(stateLines(sk),true);else show(STATEL[sk],false);
+  MAT.states.opacity=smoothstep(2,4,Z)*.3;
+  // hover outlines
+  syncHoverLines();
+  show(hoverStateLine,LAYERS.borders&&Z>2);show(hoverCountryLine,LAYERS.borders);
+  renderer.render(scene,camera);
 }
 
 /* ---------- loop ---------- */
@@ -563,7 +661,7 @@ function frame(now){
   }
   const pz=view.z;view.z+=(view.tz-view.z)*Math.min(1,dt*7);if(Math.abs(view.tz-view.z)<0.001)view.z=view.tz;
   if(view.z!==pz)updateScale();
-  drawGlobe(t);
+  renderGlobe(t);
   stepWind();
   // overlays that sit on top of the canvas
   const rA=1-smoothstep(1.05,1.4,view.z);const rings=$("rings");rings.style.opacity=rA;

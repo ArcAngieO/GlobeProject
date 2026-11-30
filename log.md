@@ -1,7 +1,7 @@
 # Build log: GlobeProject
 
 **AI:** Claude Code | **Editor:** not chosen yet | **Host:** not chosen yet (repo on branch `Angie`, originally committed to `main`)
-**Stack:** static HTML/CSS/JS — a 2D canvas Earth view with D3 + TopoJSON for geography, plus a mock AI chat panel. See below for how the files are organized.
+**Stack:** static HTML/CSS/JS — a three.js (WebGL) Earth view (was a 2D canvas until entry 8) with D3 + TopoJSON for geography, plus a mock AI chat panel. See below for how the files are organized.
 
 ---
 
@@ -159,5 +159,65 @@ GlobeProject is a website with an interactive globe that lets you view major eve
 
 **Decisions**
 - Kept the new `places.js` as a flat array of `[name, lat, lon]` tuples rather than adding population/country fields — it's only used for "what's the closest named place," so extra fields would just be unused weight.
+
+---
+
+## 8. Ported the globe renderer from d3 + 2D canvas to three.js (WebGL) (2026-11-29) — Trenten
+
+**What I asked for**
+- After a planning discussion (see Decisions), port the globe to three.js so it can handle the heavier data layers planned later (real wind fields, flights, ships, events), with a hard zero-dollar budget.
+
+**What changed**
+- Worked on a new branch, `three-port`, cut from `main` (which already had entries 5–7 merged in as PR #2).
+- `src/vendor/three/` (new) — three.js **0.187.0** (MIT), copied unmodified from the npm package: `three.module.js` + `three.core.js` (r0.187 splits the build into these two files and ships no minified build), the three fat-line addons (`addons/lines/LineSegments2.js`, `LineSegmentsGeometry.js`, `LineMaterial.js`), and three.js's `LICENSE`. About 2.2 MB in total, unminified.
+- `index.html` — `app.js` now loads as `<script type="module">`, with an import map pointing the bare `"three"` / `"three/addons/"` imports at the vendored copy. All the other scripts (d3, topojson, the data files) are still classic scripts and stay plain globals that the module reads.
+- `src/js/app.js` — only the rendering was rewritten; the timeline, era strip, location panel, probe card, chat, hit-testing and placeholder data are unchanged:
+  - Replaced the 2D globe canvas with a `THREE.WebGLRenderer` on the same `#globe` element and an `OrthographicCamera` whose frustum is sized so one scene unit = the globe radius in CSS px. Zooming just resizes the frustum. Every globe layer sits in one `Group` whose matrix is the existing `setRot()` view rotation, so `rot()`/`invert()`/`projectLL()` (used by clicks, hover, pings and wind) still line up exactly with what's drawn.
+  - Globe body and fresnel rim → one sphere with a small shader. The high-zoom halftone land fill now comes from 50m land rasterised once into a 4096×2048 equirectangular mask texture, with the dot pattern drawn in screen space in the shader (same 6px staggered grid, colours and edge fade as before).
+  - Atmosphere halo and moving scan band → one screen-aligned quad with additive blending.
+  - The ~67k fibonacci land dots (low-zoom "hologram" look, city lights, twinkle, scan-band brightening, faint far-side dots) → GPU `Points` with the same per-dot maths moved into a vertex shader, plus a second lights-only pass over the vector map at high zoom.
+  - Graticule, coastlines (glow + line), dashed country and state borders, and the white hover outlines → three.js fat lines (`LineSegments2`), so widths stay in screen pixels like the canvas strokes did. Long edges are subdivided along the great circle so they follow the sphere, and the far side is hidden by the depth buffer instead of d3's clip angle. Dash lengths are rescaled every frame so they stay 4px/3px on screen at any zoom.
+  - Dropped the "use 110m coastlines while dragging" downgrade, which only existed to keep the CPU fast. Resolution is now chosen by zoom alone (110m below 2.2×, 50m above, 10m past 7× once loaded).
+  - Colours are passed through exactly as the canvas used them (three.js colour management turned off), so the look stays the same.
+- **Not ported yet:** wind particles are still the old 2D canvas overlay (`#wind`), unchanged. They already work against the new view, since they use the same `invert()`/`projectLL()`. Moving them to the GPU makes most sense once real GFS wind data replaces the placeholder field.
+- `CLAUDE.md` — updated the stack description and layout to match, noted that the site must now be served over HTTP, and added the zero-dollar budget rule.
+
+**What I checked**
+- `node --check` on `app.js`, run as a module.
+- Served the folder with a throwaway local Node static server (not committed) and drove it in Claude's built-in browser: the page loads with no console errors, and the 1× view looks like the live Vercel site side by side (dots, rim, atmosphere, rings, pings). Zooming to ~2.8× crossfades to the halftone land, with the ocean staying dark. Clicking Niger fills the probe card (nearest city Madaoua, wind, surface) and the left panel (population, UTC+0, Africa). At 9.4× the Nigeria hover outline and tooltip appear and 10m coastlines load (Lagos coast). 40× renders with no errors.
+- Frame rate read about 28 fps with wind on. That's the existing ~30 fps cap `frame()` applies while wind animates, not a slowdown. GPU frame time wasn't measured.
+- **Not checked:** the BORDERS / GRID / LIGHTS / WIND toggle buttons one by one, state borders in a country that has them in the 50m data (e.g. the US), the era strip after the port, narrow/mobile widths, other browsers, or a real GPU vs. this test browser. Not deployed to Vercel — `main` and the live site are unchanged.
+
+**Decisions**
+- **three.js over keeping d3 + canvas** (Trenten and Angie agreed): the CPU projection redraws everything per frame in JavaScript, which won't scale to a full-screen real weather layer plus tens of thousands of flights/ships/pins. On the GPU those cost about 1 ms.
+- **Vendored files + import map, no bundler**, to keep the project's "no build step, no dependencies to install" setup. The catch is that `file://` no longer works and the site has to be served over HTTP (Vercel already does that).
+- **All the libraries are free, open-source and MIT-licensed** — confirmed against the zero-dollar budget before starting. The one future paid item flagged is a real AI chatbox (LLM APIs charge per request); nothing in this change touches that.
+- Kept d3/topojson for data loading, `geoContains` hit-testing and the land-mask rasterising. Only the drawing moved to three.js.
+- Used raw three.js, not globe.gl, so the existing look (custom dot shader, halftone, scan band) could be carried over exactly. globe.gl's ready-made layers can still be added later if they save time.
+
+---
+
+## 9. One-command local server (`npm start`) and run steps for humans and AI (2026-11-29) — Trenten
+
+**What I asked for**
+- After the three.js port (entry 8), the site no longer works when you open `index.html` straight from disk. We both work on personal laptops. Out of the options (editor built-in server, a one-command server, a bundle so `file://` works again, Vercel previews), we picked the one-command server. The steps had to be written down clearly for both human and AI developers.
+
+**What changed**
+- `serve.js` (new, repo root) — a small static file server using only Node's built-ins, so there's no `npm install` and nothing downloaded. It serves the repo folder at `http://localhost:5173` (override with the `PORT` env var), listens only on `127.0.0.1` so it isn't reachable from the rest of the Wi-Fi, sends correct MIME types (the browser requires `text/javascript` for modules), sends `Cache-Control: no-store` so a normal refresh always shows your latest edits, refuses paths that try to escape the repo folder, and prints a clear "port already in use" message with the fix.
+- `package.json` (new) — just `"start": "node serve.js"`, `private: true`, and Node >= 18. No dependencies and deliberately no `build` script (see Decisions).
+- `README.md` — new "Running it on your laptop" section for people: one-time Node.js install, the steps for each session (open a terminal in the folder → `npm start` → open the URL → refresh after edits → Ctrl+C to stop), and fixes for the common problems (port in use, `npm` not found, nothing working because the URL is `file://`, stale page).
+- `CLAUDE.md` — new "Running and testing locally" section for AI agents: use `npm start` in the background, wait for the ready line, reuse a server that's already running before starting another, stop your own server afterwards, don't swap in a third-party server package without asking, and don't add a `build` script. Also added `serve.js`/`package.json` to the Layout list.
+
+**What I checked**
+- With another server already on 5173, `npm start` printed the "port already in use" message and exited instead of crashing with a stack trace.
+- Ran `npm start` for real and requested every kind of file over HTTP: `/` and `index.html` (200, `text/html`), `app.js`, the vendored three.js files, a lines addon and the lazily loaded `topo10m.js` (all 200, `text/javascript`), a missing file (404), and `/..%2f..%2fWindows/win.ini` (403). `/%2e%2e/%2e%2e/package.json` returned the repo's own `package.json`, because the URL parser normalises the dots before the path is resolved, so it stays inside the repo, which is the intended behaviour.
+- Loaded `http://localhost:5173` in Claude's built-in browser: the globe renders, with no console errors.
+- Stopped the server afterwards.
+- **Not checked:** running it on Angie's laptop or on macOS, the PowerShell `$env:PORT` form (only Git Bash was used here), or what Vercel does now that the repo has a `package.json` (see Decisions). It needs a check on the next preview deploy.
+
+**Decisions**
+- **Own ~50-line server instead of `npx serve` / `http-server` / Vite**: nothing to install or download, the same behaviour on both laptops, and it keeps the project's "no dependencies" rule. The trade-off is no auto-reload; you refresh manually.
+- **Vercel and `package.json`:** with no `build` script, Vercel should keep serving the folder as a static site the way it does now, but this hasn't been confirmed yet. Check that the first preview deploy of this branch still loads the globe. `serve.js` and `package.json` will also be publicly downloadable from the live site, which is harmless (no secrets in either).
+- Port 5173 was picked because it's a common dev-server default that rarely clashes with anything else.
 
 ---

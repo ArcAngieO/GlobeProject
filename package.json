@@ -1,0 +1,11 @@
+{
+  "name": "globeproject",
+  "private": true,
+  "description": "Interactive globe for viewing major events by date. Static site: no build step and no npm dependencies.",
+  "scripts": {
+    "start": "node serve.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
