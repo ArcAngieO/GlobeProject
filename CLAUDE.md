@@ -4,7 +4,7 @@ Guidance for Claude Code when working in this repo.
 
 ## What this project is
 
-GlobeProject: a static website with an interactive globe (three.js/WebGL with an orthographic camera, plus D3/TopoJSON for geography data and lookups) that lets you view "events" by date, plus a mock AI chat panel. No backend, no build step, no dependencies beyond the vendored scripts in `src/vendor/`. The project has a zero-dollar budget: don't add paid services or APIs.
+GlobeProject: a static website with an interactive globe (three.js/WebGL with an orthographic camera, plus D3/TopoJSON for geography data and lookups) that lets you view "events" by date, plus a mock AI chat panel. A second page, `weather.html`, shows live global weather from NOAA GFS and NASA satellite imagery, fetched straight from the public sources by the browser. No backend, no build step, no dependencies beyond the vendored scripts in `src/vendor/`. The project has a zero-dollar budget: don't add paid services or APIs.
 
 `app.js` is an ES module, so the site must be served over HTTP; opening `index.html` straight from disk (`file://`) won't work.
 
@@ -26,6 +26,16 @@ Don't replace `serve.js` with a third-party server package (`serve`, `http-serve
 - `src/css/style.css` — all styling.
 - `src/js/app.js` — all app logic (globe rendering, timeline, mock chat). The globe is a three.js `Group` whose matrix is the view rotation; every layer (body, dots, lines) is drawn on the GPU. Wind particles are still a separate 2D canvas overlay.
 - `src/js/data.js` — encoded land/light data consumed by `app.js`.
+- `weather.html` + `src/css/weather.css` — the weather page.
+- `src/js/globe-core.js` — reusable three.js globe (renderer, orthographic camera, drag/zoom/click, `pick`/`project`, GeoJSON lines). The weather page uses it; `app.js` still has its own older copy of the same logic, and moving it onto this module is a pending cleanup.
+- `src/js/weather/` — the weather page's code:
+  - `grib2.js` — small GRIB2 decoder (grid 3.0; packing 5.0 / 5.2 / 5.3; bitmaps). Throws on anything else rather than drawing junk.
+  - `gfs.js` — finds the newest published GFS run and range-requests single fields from NOAA's AWS Open Data bucket (`noaa-gfs-bdp-pds`) using the run's `.idx` byte offsets. The bucket allows cross-origin reads, so this needs no server.
+  - `layers.js` — the layer list: GRIB variable/level names (exactly as in the `.idx` files), unit conversion, colour scale, plus the NASA GIBS image layers.
+  - `particles.js` — wind particles simulated in lat/lon on the CPU and drawn as one GPU line batch.
+  - `main.js` — page wiring: overlay shader, legend, forecast-time bar, click/hover readouts.
+
+Weather data sources (all free and need no keys): NOAA GFS on AWS (public domain; 0.5° every 3 h to 384 h, 0.25° hourly to 120 h), and NASA GIBS WMS images (MODIS true colour, IMERG precipitation). NOAA retired the NOMADS OpenDAP service (Service Change Notice 25-81), so don't build on it. To add a GFS layer, find the exact `VAR:level` text in a run's `.idx` file and add an entry to `layers.js`.
 - `src/vendor/` — third-party libraries, unmodified: D3, TopoJSON client, and `three/` (three.js 0.187.0 `three.module.js` + `three.core.js`, plus the `addons/lines/` fat-line classes, MIT).
 - `src/data/` — TopoJSON geography datasets (`topo110m.js`, `topo50m.js` loaded eagerly; `topo10m.js` loaded lazily on deep zoom).
 

@@ -221,3 +221,51 @@ GlobeProject is a website with an interactive globe that lets you view major eve
 - Port 5173 was picked because it's a common dev-server default that rarely clashes with anything else.
 
 ---
+
+## 10. Live global weather page (`weather.html`) from NOAA GFS and NASA imagery (2026-11-30) — Trenten
+
+**What I asked for**
+- Look at weather data first (before the NCEI earthquake/volcano data), then show as much global weather as is feasible right now. It can live on its own page if that's easier.
+
+**What changed**
+- Checked the free sources before building:
+  - **NOAA GFS on AWS Open Data** (`noaa-gfs-bdp-pds`) works and allows cross-origin reads (`Access-Control-Allow-Origin: *`), so the browser can download single fields itself with HTTP Range requests, using each run's `.idx` file for the byte offsets. The fields use GRIB2 complex packing with spatial differencing (template 5.3), which is decodable in plain JS.
+  - **NASA GIBS** WMS images allow cross-origin reads too.
+  - NOAA NOMADS's GRIB filter works but doesn't allow cross-origin reads, so it would need a server. Not used.
+  - NOAA's **OpenDAP** service has been **retired** (NOMADS shows "OpenDAP format has been retired", Service Change Notice 25-81).
+  - **Open-Meteo** couldn't be reached from this network or from the test browser, so it's unverified. Not needed.
+- `weather.html` + `src/css/weather.css` (new) — a separate page in the same visual style: layer panel, legend with colour scale and notes, forecast-time bar (slider, step, play, NOW), hover readout, click-to-pin probe card, data credits.
+- `src/js/globe-core.js` (new) — the three.js globe pulled out into a reusable module: renderer, orthographic camera, drag/zoom/inertia/click, `pick()`/`project()`, GeoJSON line helpers. Same maths as `app.js`. **`app.js` was not changed to use it yet**, so for now there are two copies of the globe logic, and moving `app.js` over is a follow-up.
+- `src/js/weather/grib2.js` (new) — a ~130-line GRIB2 decoder: regular lat/lon grids (3.0), simple / complex / complex + spatial-differencing packing (5.0/5.2/5.3), and bitmaps (section 6). Unsupported variants throw instead of drawing garbage.
+- `src/js/weather/gfs.js` (new) — finds the newest run that has already published the hour covering "now" (skipping runs under ~3.5 h old, which can't exist yet), lists forecast hours (0.5°: every 3 h to 384 h; 0.25°: hourly to 120 h, then 3-hourly), fetches and caches fields, and does bilinear sampling with the 360° wrap.
+- `src/js/weather/layers.js` (new) — 16 layers:
+  - Wind: surface, 850 / 500 hPa, 250 hPa jet stream, gusts.
+  - Temperature: air at 2 m, surface (≈ sea-surface temperature over oceans).
+  - Moisture: relative humidity, precipitation rate, precipitable water, cloud cover, snow depth.
+  - Pressure & storms: sea-level pressure, CAPE.
+  - NASA satellite: MODIS Terra true colour (daily), IMERG observed precipitation (latest).
+- `src/js/weather/particles.js` (new) — 4,000 wind particles with fading 14-point trails, simulated in lat/lon (so trails don't smear when you rotate) and drawn as one GPU line batch. They follow the selected wind level, or surface wind for non-wind layers. Toggle: "Animate wind".
+- `src/js/weather/main.js` (new) — wiring: a sphere shader that colours the decoded field through the layer's colour scale (missing data, like snow depth over the sea, shows as plain dark), or drapes the NASA image; 110m/50m coastlines and borders; layer switching; the 0.5° / 0.25° "High res" toggle; time controls; readouts.
+- `index.html` — added a "Weather" link to the nav.
+- `CLAUDE.md` — new files in Layout, the data sources, the OpenDAP retirement, and how to add a GFS layer. `README.md` — a short "Pages" section.
+
+**What I checked**
+- Decoder on real data (Node, before any UI): 8 fields from the 29 Nov 18Z run at 0.25° and 0.5° gave sensible values: 2 m temperature about 26.7 °C at 0°N 0°E and about 7.3 °C in Seattle, a 941 hPa storm low, cloud cover 0–100 %, snow depth missing over the sea via the bitmap. Each decoded in under 30 ms.
+- In Claude's built-in browser at `http://localhost:5173/weather.html` (served by a server that was already running on 5173, reused as `CLAUDE.md` says):
+  - It found run 29 Nov 18Z and defaulted to the hour covering "now".
+  - All 16 layers loaded with no errors.
+  - Screenshots checked for surface wind (North Atlantic storm), air temperature, true colour, IMERG and GFS precipitation.
+  - Stepping, slider, NOW, and the far end of the forecast (+384 h) all worked. High res switched to the 0.25° grid with 209 hourly/3-hourly steps.
+  - The click probe showed real values (51 km/h from the SW at 42.7°N 20.2°W).
+  - About 60 fps with particles on.
+  - The Weather link on the main page works.
+- **Not checked:** play button through many steps, mobile/narrow layouts beyond the ~800px test pane, other browsers, behaviour when a run is only partly published (the error message path), the deployed Vercel copy. True colour shows black stripes between satellite passes and over the polar night; that's how NASA's daily mosaic looks, not a bug.
+
+**Decisions**
+- **No server or scheduled job:** the browser downloads from NOAA/NASA directly. That keeps it $0 and always current, but each visitor downloads about 0.2–0.9 MB per field (most layers need 1 field + 2 for wind particles) and up to ~2 MB for a NASA image.
+- **0.5° by default, 0.25° opt-in:** 0.5° is a quarter of the download and looks fine at globe scale.
+- **Separate page** rather than a layer on the Explore globe, as suggested; the shared `globe-core.js` makes merging them later straightforward.
+- **Wind particles on the CPU, drawing on the GPU:** a full GPU particle simulation (ping-pong render targets) is more complex and wasn't needed at 4,000 particles and 60 fps.
+- **Only recent weather:** GFS covers roughly the last few years on AWS plus 16 days ahead. Historical weather (e.g. ERA5 back to 1940) would need data prepared ahead of time; left for later.
+
+---
