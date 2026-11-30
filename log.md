@@ -427,3 +427,88 @@ GlobeProject is a website with an interactive globe that lets you view major eve
 - **Deleted the dead code rather than leaving it dormant.** The local model, its vendored library, and the Wikipedia functions were all working correctly as of entry 15 — removed anyway, since unused code with nothing calling it is just confusion for later, not a safety net (it wasn't wired to anything that would still invoke it).
 
 ---
+
+## 17. Real events from NOAA NCEI (earthquakes, eruptions, tsunamis) on the Explore globe, plus a searchable chat (2026-11-30) — Trenten
+
+**What I asked for**
+- Start on the NCEI data (planned in the discussion before entry 10: NOAA's significant earthquake and volcano databases as the first real event data, then a query layer the AI chat can use).
+
+**What changed**
+- Worked on a new branch, `ncei-events`, from `main` (after PR #4 merged).
+- Checked the source first. NCEI's Hazard Service API (`https://www.ngdc.noaa.gov/hazel/hazard-service/api/v1/`) is free, needs no key, allows cross-origin reads, and pages 200 records at a time. It has 6,698 earthquakes (from 2150 BCE), 903 volcanic eruptions (from 4360 BCE) and 3,141 tsunami events. Tsunamis are in the same database, so I included them. Confirmed NCEI's own detail-page URL pattern (`/hazel/view/hazards/{earthquake|volcano|tsunami}/event-more-info/{id}`) from their site's code, so every event links to its official record.
+- `scripts/fetch-ncei.js` (new) — one-off download script (Node built-ins only). It fetches all pages with retries, normalises everything into the project's **shared event format** (see `CLAUDE.md`), and writes `src/data/events.js`:
+  - 9,124 events: 6,635 earthquakes, 903 eruptions, 1,586 tsunamis, from 4360 BCE to Nov 2026, about 2.1 MB.
+  - Skipped 529 records with no location, and 1,089 tsunamis that NCEI itself rates as questionable, very doubtful or erroneous.
+  - Builds readable names ("M7.5 earthquake · Indonesia: Sulawesi"), a 0–1 significance score (physical size plus human impact), and links between related events (an earthquake and the tsunami it caused).
+  - Fixed two data issues found while testing: acronyms getting title-cased ("Usa", "Uk"), and tsunamis double-counting deaths. NCEI's "total" figures for a tsunami include its source earthquake, so the 2010 Haiti tsunami showed 316,000 deaths instead of about 7. Tsunamis now use their own figures; earthquakes and eruptions keep totals, which cover the secondary effects they caused.
+- `src/js/app.js`:
+  - **Events layer:** `events.js` is loaded in the background once the globe is up, and every event is one GPU point (amber = earthquake, red = eruption, blue = tsunami). Size comes from significance. Events show within ± (dial span ÷ 30) years of the selected date (about ±4 years in Modern, about ±80 years in Ancient) and get brighter the closer they are to the date. There's a new **◆ EVENTS** toggle in the layer bar.
+  - **Click/hover:** hovering a marker shows its name and date in the existing tooltip. Clicking opens an event card with magnitude, VEI, wave height, cause, deaths, injuries, damage, homes lost, linked events (clickable) and a "NOAA NCEI RECORD ↗" link. It also fills the left panel with the event.
+  - **`showEventById()`** jumps the timeline (switching era if needed) and the globe to an event.
+  - **`searchEvents()`** is the query layer: filter by time range, type, country, text or distance from a point, and sort by significance, deaths, size or date.
+  - **Chat:** replaced the placeholder "sample data" events.
+    - Opening it shows the most significant real event near the selected date, with "Tell me more", "Show it up close" and "What else happened around then?".
+    - Typed questions go through `parseQuestion()`, simple rules (types, "deadliest", "biggest", "earliest", "most recent", years, decades, centuries, BCE, "between X and Y", countries plus aliases like "America", volcano names, "around then") that turn into a `searchEvents()` call, answered with a clickable list.
+    - Still no AI model ($0, instant). A model would later replace just the parsing step and call `searchEvents()` as a tool.
+  - Removed the now-unused placeholder event generator (`EVENT_TYPES`, `eventFor()`).
+  - **Fixed an older bug in `dim()` (days in a month):** it built the date in 1900, which isn't a leap year, so every February had 28 days and 29 Feb 1960 showed as the 28th.
+- `index.html` — EVENTS layer button; the era-strip note now gives the real event count instead of "archive data covers 1990–2026".
+- `src/css/style.css` — event card title, link and chat list styles.
+- `CLAUDE.md`, `README.md` — the script, the data format, the query layer and how to refresh the data.
+
+**What I checked**
+- In Claude's built-in browser at 1440×900, on the already-running local server:
+  - Events load (count shows 9,124) with no script errors.
+  - Markers draw and filter by date, and showing an event jumps the date (Sulawesi 2018 card: M7.5, MMI 9, 4,340 deaths, linked tsunami).
+  - A real pointer click on the Krakatau marker opened its card, and hovering showed the tooltip.
+- **Chat questions tested:**
+  - "deadliest earthquakes in Japan" → 1923 Kantō first.
+  - "eruptions in the 1800s" / "19th century" → Tambora, Krakatau.
+  - "tsunamis between 1900 and 1950" works.
+  - "biggest earthquakes ever" → Chile 1960 M9.5, Alaska 1964, Sumatra 2004.
+  - "Vesuvius" → its eruptions, including 79 CE. Initially it wrongly searched the USA, because the alias "us" matched inside "vesuvius"; fixed with whole-word matching.
+  - "what happened around then" → events within ±4 years of the date.
+  - "500 BCE" → widened the search, then honestly said nothing was recorded.
+  - "deadliest tsunamis in the USA" works.
+- Also caught and fixed: the opening event was outside the date window (it picked Feb 2023 for June 2018), and an answer described the date after jumping instead of before.
+- **Not checked:** narrow/mobile widths (the card can sit under the timeline panel on narrow screens), other browsers, the deployed Vercel copy, and how 9,000 markers look on very old or slow GPUs. Each NCEI detail link was built from the URL pattern; I didn't open every one.
+
+**Decisions**
+- **Download ahead of time, commit the data** (not live API calls from each visitor's browser): NCEI history rarely changes, so a static file is faster, works offline and doesn't depend on NCEI being up. The trade-off is that someone has to re-run the script to pick up new events.
+- **Tsunamis: probable/definite only.** NCEI marks over a third of its tsunami records as questionable or worse; including them would put doubtful ancient events on the globe as if they were fact.
+- **Date window = dial span ÷ 30:** shows a readable number of markers in every era, instead of a fixed ±N years that would be empty in Ancient times and crowded in Modern ones.
+- **Rule-based chat first:** it costs nothing and runs instantly, and it shapes `searchEvents()` into the tool an AI model will call later. Which model (in-browser, or a free tier behind a Vercel function) is still open.
+- Left the placeholder parts that aren't events (light index, "Top regions", the left-panel global stats) alone. They're still sample data, and the era note says so.
+
+---
+
+## 18. Merged `Trenten`'s NOAA NCEI event-search chat into `Angie`'s Groq-LLM chat — two answer sources, one dispatcher (2026-11-30) — Angie
+
+**What I asked for**
+- Asked to push entry 16's work onto `Angie` (done, plain push, no conflict at the time). Separately, pulled `main` again and hit a merge conflict in `app.js`'s chat section while trying to resolve it in the IDE's 3-way merge tool — flagged it instead of resolving blindly, since `main` had grown (entry 17, by Trenten, on a `ncei-events` branch merged via PR #5) a *second, independent* chat rewrite: a rule-based search engine over real NOAA NCEI earthquake/eruption/tsunami records, built in parallel with entries 13-16's Wikipedia-then-Groq work on `Angie`, sharing the same function names (`getAIResponse`, `openChat`, `ask`, `chatOpen`, etc.). Asked you which to keep; you said combine both.
+
+**What changed**
+- Did the merge via `git merge origin/main` on the command line rather than finishing it in the IDE, specifically so I could read the *entire* diff first (`git diff 66e60e0 origin/main -- src/js/app.js`, 405 lines) before resolving anything — entry 17's changes touch far more than the chat (new GPU-rendered event markers on the globe, click/hover picking, a `searchEvents()` query layer, a `src/data/events.js` dataset), and hunk-by-hunk IDE resolution risked leaving some of that in a broken, half-applied state.
+- **Everything non-chat from entry 17 (markers, `searchEvents()`, `showEvent()`/`showEventById()`, `eventAtScreen()`, the `events`/`src/data/events.js` dataset, the EVENTS layer toggle, bug fixes like `dim()`'s leap-year handling) merged with no conflict and needed no changes** — it doesn't overlap with anything from entries 11-16.
+- **The chat itself (`src/js/app.js`) was the real conflict**, resolved by hand into a single dispatcher in `getAIResponse()`:
+  1. NOAA-event intents (where/why about the event in view) — kept from entry 17, unchanged.
+  2. Clicked-place intents (where, weather-redirect) — kept from entries 11-16, unchanged.
+  3. NOAA event search (`parseQuestion()`/`searchEvents()`) — kept from entry 17, but gated more strictly: entry 17's own `f.understood` flag goes true on a bare year/country/sort word alone with no disaster-type word, which would have silently misrouted something like "who was governor in 2010" into the NOAA search instead of the LLM (confirmed this exact false positive with a standalone test before deciding to tighten it). Changed the gate to require `f.types||f.text` (an explicit quake/eruption/tsunami word, or a matched volcano name) — every one of entry 17's own tested example questions ("deadliest earthquakes in Japan", "eruptions in the 1800s", "Vesuvius", etc.) still has one of those, so nothing that worked before stopped working; re-verified this with the same kind of standalone test used in earlier entries.
+  4. Everything else — falls through to `/api/chat` (entry 15/16's Groq path), unchanged.
+  - Renamed entry 17's `introduceEvent()` to `surfaceNearestEvent()` and folded it into entry 16's `greet()`: the place+date welcome (kept, since you asked for it explicitly back in entry 11) now also surfaces the nearest significant NOAA event as a bridge into the event-search feature, instead of the two features presenting two separate, competing "here's what happens when you open chat" behaviors.
+  - Restored `currentEvent` (removed in entry 16), `chips()` (removed in entry 16), and `ask()`'s optional `fn` parameter (changed in entry 16) — entry 17's `more()`/`showIt()`/`other()` depend on all three.
+  - `log.md`: renumbered entry 17's PR as entry 17 here (it was also numbered "11" on `main`, since branches numbered independently) — content unchanged, see below for the merge commit itself.
+  - `CLAUDE.md`: git auto-merged this file with no conflict, but the result was wrong — it described entries 11-16's chat and entry 17's chat as if each was still the *only* one, since they were written against different realities. Rewrote the top section and the `app.js` bullet to describe the actual combined dispatcher.
+
+**What checked**
+- Read the full `app.js` diff from `main` (405 lines) before resolving anything, to scope what was actually in conflict vs. what would auto-merge clean.
+- `node --check` on the merged `app.js` (temp `.mjs` copy) — no syntax errors.
+- Grepped for duplicate function/const declarations, and for every identifier that should have been fully removed or renamed (`introduceEvent`, `freeform`, `highlight`, `eventCity`) — none left.
+- Confirmed `src/data/events.js` (2.1 MB) and `scripts/fetch-ncei.js` both parse (`node --check`) and that the already-running local dev server serves the merged `app.js` and `events.js` correctly (curled both, grepped the served `app.js` for the new function names).
+- Wrote a standalone Node script reproducing `parseQuestion()`'s exact regex logic and ran it against the false-positive case plus every one of entry 17's own tested example questions — confirmed "who was the governor in 2010" now routes to Groq (previously would have gone to NOAA search) and all of entry 17's examples ("deadliest earthquakes in Japan", "eruptions in the 1800s", "tsunamis between 1900 and 1950", "biggest earthquakes ever", "Vesuvius") still route to NOAA search.
+- **Not checked:** no browser click-through of the merged chat (same limitation as every chat entry since 13 — no browser-automation tool available in this environment). The non-chat event-marker rendering (GPU points, click/hover picking) that merged cleanly from entry 17 is entirely unverified by me in this entry — entry 17's own browser testing is the only verification it has had.
+
+**Decisions**
+- **Resolved via `git merge` on the command line, not the IDE's hunk-by-hunk tool**, specifically because the conflict touched shared global state (`currentEvent`, `getAIResponse`, `ask`) across a 400+ line diff — a full read of both sides first was necessary to design one coherent dispatcher, not optional.
+- **Tightened the NOAA-routing gate rather than leaving `f.understood`** — a deliberate change to entry 17's logic, not just a passive merge of two sides; explained why in both this entry and `CLAUDE.md` so it isn't mistaken for an oversight later.
+- **NOAA event-search outranks the Groq LLM when both could plausibly answer** (e.g., a clear earthquake/volcano/tsunami question): the NOAA path is free and can't be wrong about whether a record exists, so it should win whenever its narrower domain clearly applies.
