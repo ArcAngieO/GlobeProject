@@ -1,7 +1,7 @@
 # Build log: GlobeProject
 
 **AI:** Claude Code | **Editor:** not chosen yet | **Host:** not chosen yet (repo on branch `Angie`, originally committed to `main`)
-**Stack:** static HTML/CSS/JS — a three.js (WebGL) Earth view (was a 2D canvas until entry 8) with D3 + TopoJSON for geography, plus a mock AI chat panel. See below for how the files are organized.
+**Stack:** static HTML/CSS/JS — a three.js (WebGL) Earth view (was a 2D canvas until entry 8) with D3 + TopoJSON for geography, plus an AI chat panel (Groq LLM, `api/chat.js`) answering from its own knowledge about the clicked location/date, no retrieval step (was Wikipedia-grounded, first via a local in-browser model then via Groq itself, through entries 13-15 — see entry 16 for why that was removed). See below for how the files are organized.
 
 ---
 
@@ -267,5 +267,163 @@ GlobeProject is a website with an interactive globe that lets you view major eve
 - **Separate page** rather than a layer on the Explore globe, as suggested; the shared `globe-core.js` makes merging them later straightforward.
 - **Wind particles on the CPU, drawing on the GPU:** a full GPU particle simulation (ping-pong render targets) is more complex and wasn't needed at 4,000 particles and 60 fps.
 - **Only recent weather:** GFS covers roughly the last few years on AWS plus 16 days ahead. Historical weather (e.g. ERA5 back to 1940) would need data prepared ahead of time; left for later.
+
+---
+
+## 11. Merged `Trenten`'s three.js/weather work into `Angie`, then made the mock AI chat real — grounded on the clicked location, backed by free Wikipedia lookups (2026-11-29) — Angie
+
+**What I asked for**
+- Wanted a real AI chatbot wired into the existing "AI CHATBOT" button/panel, using the place clicked on the globe (and the set date) as context, greeting with "Welcome to (city, country)" / "on (date)".
+- Separately: hadn't pulled in a while — asked to pull and merge `origin/main` into `Angie` first.
+
+**What changed**
+- **Merge:** `origin/main` had moved far ahead of `Angie` (fast-forwarded, no conflicts): entries 8–10 above — the three.js renderer port, `npm start`/`serve.js`, and the weather page. I'd already built a first pass of the chatbot against the old pre-merge `app.js` (a Claude-API-backed version, see below); reverted that work before merging rather than fighting a merge conflict, then redid it against the merged, three.js-based `app.js`.
+- **Budget conflict found along the way:** the merged `CLAUDE.md` (from `Trenten`'s work) added "zero-dollar budget: don't add paid services or APIs," which rules out calling the Claude API (or any paid LLM) from this chat — confirmed with you there's no real free tier for the Claude API itself (only a one-time trial credit on new accounts, then pay-as-you-go), and you chose to stay fully free rather than add a capped paid key.
+- `src/js/app.js` — replaced the old mock chat (`introduceEvent`/`eventFor`-based canned "notable event" + chips) with a grounded, free chat:
+  - `setChatLocation()` is called from `selectCity()` and `setProbe()` (the existing click handlers) and records `{name, country, lat, lon}` using the already-existing `nearestCity()`/`countryInfoAt()` lookups.
+  - `greet()` posts "Welcome to `<city>`, `<country>`, on `<date>`" the first time the panel opens for a given location, and "The date changed — now on `<date>`..." if the date changes while the panel's open, matching what you asked for.
+  - `getAIResponse()` has two deterministic intents (`where/location` → the clicked coordinates; `weather/climate/...` → points at the existing `weather.html` page, which is a real live data source already in this app) and otherwise does simple keyword-based topic extraction (checks the 18-city `CITIES` list, else strips leading question phrases like "tell me about") and queries `en.wikipedia.org`'s public `action=query` search endpoint, then the REST `page/summary` endpoint, for a real, live, free answer plus a source link. No API key, no server, no cost — same "no backend" shape as the weather page's NOAA/NASA calls.
+  - Removed the now-dead mock-event machinery (`introduceEvent`, `more`, `showIt`, `other`, `compare`, `chips()`, `currentEvent`, `eventCity`, `highlight()`) and the two places that referenced it (the auto-spin condition, the city-tag label in the regions list) — `eventFor`/`lightIndex` stay, since `lightIndex` still drives the "Top Regions" leaderboard.
+- `CLAUDE.md` — updated the project description and the `app.js` layout note to say the chat is real (Wikipedia-backed, not an LLM) rather than "mock," and spelled out that the zero-dollar rule explicitly covers LLM APIs.
+- An earlier pass (now reverted, not in the repo) built `api/chat.js`, a Vercel serverless function proxying to the real Claude API (Haiku), plus a `.gitignore`. Mentioning it here only because it's what "redone against the merged app.js" refers to above — nothing from that pass is present now.
+
+**What I checked**
+- `git diff --stat Angie origin/main` before merging, to see the size/shape of the divergence (21 files, three.js vendored, `app.js` 378 lines changed) and confirm the chat DOM (`#openChat`/`#chat`/`#msgs`/`#ctx`) was untouched on `main` before committing to the rewrite.
+- `git status` before and after reverting the first pass, and after the fast-forward merge, to confirm nothing local was lost and the merge was a clean fast-forward.
+- `node --check` on a temp `.mjs` copy of `app.js` (it's an ES module so plain `node --check` on the `.js` rejects the `import` syntax) — no syntax errors.
+- Pulled `topicFor()`/`stripQuestionWords()` out into a standalone Node snippet and ran a table of sample questions through them. Found and fixed two real bugs this way: "who was X"/"what was X" weren't being stripped (only "who's/is/are" and "what's/is/are" were handled, not "was"/"were"), and a bare attribute word like "history" or "population" wasn't being combined with the clicked location (so "what's the history" would've searched Wikipedia for the plain "History" article instead of, say, "Paris, France history").
+- Started `npm start`, confirmed the server answers on `http://localhost:5173` and is serving the new code (curled `src/js/app.js`, grepped for the new function names), then hit the real `en.wikipedia.org` search + `page/summary` endpoints directly from Node with sample queries ("Tokyo", "Paris, France history", a nonsense query) — got correct titles/extracts/source URLs for real queries and a clean `null` (triggering the "couldn't find anything" fallback) for the nonsense one. Stopped the server afterward.
+- **Not checked:** never actually drove it through a browser — no click on the globe, no opening the chat panel via the button, no visual confirmation of the greeting text or a reply rendering in the chat UI. No Playwright/browser-automation tool was available in this environment to do that (and installing one would violate the project's "no dependencies" rule), so the DOM-wiring side (`setChatLocation` being called from the real click handlers, `greet()`/`getAIResponse()` actually populating `#msgs`) is verified by code reading, not by observing it run. Worth you clicking through it yourself once.
+
+**Decisions**
+- **No LLM at all, not even a capped one:** given the explicit zero-dollar rule and your own call when asked, went with rule-based intent matching + live Wikipedia instead of any paid API — genuinely $0, no billing risk, no key to manage or leak.
+- **Wikipedia search API before the summary API:** `page/summary` needs an exact title, so a two-step search-then-summarize is more forgiving of loose phrasing ("tell me about paris" working) than hitting `page/summary` directly on the raw query.
+- **Weather questions redirect to `weather.html` instead of guessing:** the app already has a real, live weather feature; answering "what's the weather" from a Wikipedia article would be both wrong and redundant.
+- **Reset chat on location/date change is implicit, not a hard wipe:** the transcript isn't cleared when you click a new spot — only the greeting changes and `chatLoc`/`lastChatDate` update — so you can still scroll back through earlier answers in the same session.
+
+---
+
+## 12. Fixed the chatbot returning unrelated answers (2026-11-29) — Angie
+
+**What I asked for**
+- After clicking Visalia, United States of America (June 14, 2010) and asking "Who was the governer" (typo for governor), the bot replied with a plot summary of *Lord of the Flies* — totally unrelated to the place, date, or question.
+
+**What changed**
+- `src/js/app.js` — `topicFor()`'s previous logic (entry 11) only combined the clicked location with the search term for a small hardcoded whitelist of "attribute words" (history/population/culture/etc.). Any question outside that list — which is most real phrasing — dropped the location entirely and searched Wikipedia for the leftover fragment alone (here, just "governer"), which is why the result could land anywhere.
+- Replaced the whitelist with a general rule: `topicFor()` now grounds the search on the clicked place (`${placeLabel()} ${bare}`) by default, and only searches the bare fragment alone when the question itself names a proper-noun subject (new `hasNamedEntity()` — a capitalized word after the first, excluding the leading question word) or already mentions one of the 18 demo `CITIES` by name. So "who was the governer" now searches "Visalia, United States of America governer" (on-topic, even with the typo), while "who was Napoleon?" still searches "Napoleon" alone rather than "Visalia ... Napoleon".
+
+**What I checked**
+- Re-ran the same standalone Node snippet from entry 11 (not committed, just a scratch check) against the fixed logic, including the exact failing query — now returns `"Visalia, United States of America governer"` instead of dropping the location.
+- Hit the real Wikipedia search endpoint with that exact grounded query: top results are `2022 United States elections`, `College of the Sequoias`, `Tulare County, California` — topically in the right neighborhood (Visalia/Tulare County), a large improvement over the previous unrelated result, though not a perfect answer.
+- Confirmed the already-running dev server picks up the change with no restart (`serve.js` reads from disk per request) by curling `src/js/app.js` for the new `hasNamedEntity` function name.
+- **Not checked:** haven't re-tested this exact question in the actual browser chat panel — only confirmed the logic and the live Wikipedia response independently. Worth retrying in the UI.
+
+**Decisions**
+- **Flagged, not hidden, a real limitation:** a city doesn't have a "governor" (that's a state-level office), so even grounded, this specific question won't resolve to a clean single answer — that's an inherent ceiling of plain keyword search over Wikipedia, not a bug to chase further. Told you this directly rather than implying the fix makes every question accurate.
+
+---
+
+## 13. Added a real, in-browser AI model (extractive QA) on top of the Wikipedia lookups, after proving a generative one makes answers *less* accurate (2026-11-29/30) — Angie
+
+**What I asked for**
+- Wanted "a little built-in AI chatbot instead of Wikipedia, for more accurate results" — specifically one downloaded client-side at runtime so it stays free, since paid APIs are off the table (entry 11's zero-dollar rule).
+
+**What changed — the parts that got reverted/replaced along the way**
+- First pass: vendored `@huggingface/transformers` (browser bundle, 4.3.2) into `src/vendor/transformers/`, wrote `src/js/ai/localModel.js` around a **generative** chat model (`onnx-community/SmolLM2-360M-Instruct-ONNX`, q4f16, ~270MB), wired a progress bar into `index.html`/`app.js`, and had `getAIResponse()` feed it the Wikipedia extract plus a "use ONLY this text" system prompt.
+- Tested it for real (actual download, actual inference, not a thought experiment) against the exact Visalia/"who was the governer" case from entry 12. It invented a fake name: *"Governor John Bidgeton."* Tried a second model (`onnx-community/Qwen2.5-0.5B-Instruct`) on the same prompt — worse: it stated Visalia was in Texas with ~750,000 people, directly contradicting the California/141,384 the excerpt actually said. Reported both, with the raw output, before going further — the premise ("local model = more accurate") was wrong as built, and better to show that than quietly ship it.
+- You then suggested using the model to go "to and from Wikipedia" rather than compose prose, and to look beyond Wikipedia for leadership questions. Switched the model to an **extractive** question-answering one (`Xenova/distilbert-base-cased-distilled-squad`, ~66MB, smaller than either generative option) — it can only answer with a verbatim substring of the text it's given, so it has no mechanism to invent an unsourced fact. `localModel.js` was rewritten around this (`extractAnswer()` replacing `generateAnswer()`).
+- For "look beyond Wikipedia": there's no good free/keyless API for historical point-in-time office-holders, so instead of a new external source, made Wikipedia *retrieval* smarter — added `ROLE_SCOPE`/`roleTopicFor()` in `app.js`, which scopes office questions to the right level of government using geo data the app already computes (`stateInfoAt`/`countryInfoAt`, same calls the probe card uses): governor → state, president/PM → country, mayor → city. "Who is the governor" near Visalia now resolves to the "Governor of California" article instead of Visalia's own page (which has no governor info at all).
+- Switched the Wikipedia fetch itself from the trimmed one-paragraph `page/summary` REST endpoint to the classic `action=query&prop=extracts&exintro=1&explaintext=1` endpoint (`wikiExtract()`, replacing `wikiSummary()`) — the full intro section, often several paragraphs, which is what actually contains facts like a sitting governor's name; the trimmed summary frequently doesn't.
+- Found and fixed a regression I introduced earlier in the same session: `topicFor()` (entry 12) appended the question's own words to the search query (e.g. `"Visalia, United States of America population"`) to bias Wikipedia's search — tested live, and for the population case this pulled up **"List of United States urban areas" instead of Visalia itself**, and the QA model then confidently extracted an unrelated "50,000" from the wrong page. Simplified `topicFor()` to resolve *only* the entity (place, or role-of-region, or an explicitly named subject) and nothing else — picking which fact to answer is the QA model's job now, not the search query's.
+- `getAIResponse()`: runs `extractAnswer()` against the full extract; if the returned confidence score is at or above `QA_SCORE_THRESHOLD` (0.45, tuned against real scores below), shows the extracted phrase with a source link; otherwise (or before the model's loaded) falls back to the first two sentences of the extract, not the whole article.
+- `index.html`/CSS: added the `#modelLoad` thin top progress bar (fills as the ~66MB downloads, hides itself once done or on failure) and the `@huggingface/transformers` import-map entry.
+- `CLAUDE.md`: rewrote the chat description (no longer "rule-based only"), documented `localModel.js`, `ROLE_SCOPE`, and the vendored `transformers/` library (weights are NOT vendored — fetched live from Hugging Face's CDN at runtime, same free/keyless pattern as the weather page and Wikipedia itself).
+
+**What I checked**
+- All of this against the *real* public endpoints and the *real* downloaded model (not mocked) via scratch Node scripts (installed `@huggingface/transformers` in a temp dir outside the repo, deleted after) — transformers.js auto-selects a Node backend there, same API surface as the browser path, so this is a faithful test of the actual logic, just not the actual DOM wiring:
+  - The two generative-model failures above (exact text captured, not paraphrased).
+  - The extractive QA model against the same Visalia excerpt: `"what is the population"` → `"141, 384"` (score 0.91), `"what county is it in"` → `"Tulare County"` (0.42), `"Who was the governer"` → `"Illinois"` (0.40, a real word, not a fabrication) — confirmed the architecture genuinely can't state an unsourced fact.
+  - End-to-end after all fixes above, with real live Wikipedia calls: population → Visalia's own page → `"141, 384"` at 0.942; the original failing governor question → correctly falls below the 0.45 threshold (score 0.041) and falls back to a plain excerpt instead of answering wrong; `"Governor of California"` → `"Gavin Newsom"` at 0.481 (passes); `"who was Napoleon"` (a named entity unrelated to the clicked place) → `"Napoleone di Buonaparte"` at 0.904.
+  - `node --check` (via temp `.mjs` copies, since both files are ES modules) on `app.js` and `localModel.js` after every edit.
+  - Confirmed the running dev server (`npm start`) serves the new files correctly: curled `src/js/ai/localModel.js` and `src/vendor/transformers/transformers.min.js` for 200, and grepped the served `app.js` for the new function names.
+- **Not checked:** still haven't driven this through an actual browser click-through (no Playwright/browser-automation tool available in this environment, and installing one would add a dependency the project explicitly avoids) — the progress bar rendering, the DOM wiring (`setChatLocation` firing from real clicks), and in-browser WASM/model-loading behavior (vs. the Node backend used for testing) are unverified. The Node tests prove the retrieval/QA/threshold *logic* is sound; they don't prove the browser experience is bug-free. Worth clicking through it yourself, especially a first-load test to see the progress bar and confirm the model actually finishes downloading before you rely on it.
+
+**Decisions**
+- **Extractive QA, not generative, is the architecture — not a prompt-tuning problem.** Tried fixing the generative model's hallucination with stricter prompting first (implicitly, via the "use ONLY this text" instruction) and it didn't hold at this model size; didn't spend further time prompt-tuning a fundamentally unreliable approach when a correctly-scoped model type solves it structurally instead.
+- **Confidence threshold (0.45) is an empirical compromise, not a guarantee.** The scores aren't well-calibrated probabilities — a correct answer can score ~0.4-0.5, same range as a wrong one — so this will occasionally suppress a right answer (shows an excerpt instead) or let a wrong one through. Picked the threshold from the handful of real cases tested above, not a rigorous evaluation; it's a reasonable starting point, not a tuned constant.
+- **No non-Wikipedia source added.** Considered it for office-holder questions specifically, but there's no free/keyless API for historical point-in-time leadership data, and Wikipedia's own "Governor of X"/"President of X" articles already cover the *current* office-holder reasonably well once retrieval is scoped there correctly — simpler and still within the zero-dollar/no-new-dependency rule.
+- **Still no historical accuracy for date-specific office-holder questions.** Wikipedia's lead section describes the *current* office-holder (e.g. Gavin Newsom), not whoever held the office on the date set on the timeline (e.g. June 14, 2010, which was Arnold Schwarzenegger). Nothing in this change fixes that — flagging it now rather than letting the "Governor of California → Gavin Newsom" success case imply otherwise.
+
+---
+
+## 14. Added the real Claude API as the first-choice answer source, on top of (not instead of) entry 13's free stack (2026-11-30) — Angie
+
+**What I asked for**
+- Said entry 13's free extractive-model approach still wasn't accurate enough and asked directly whether connecting an API key was the best way to improve it. Confirmed wanting the real Claude API despite the zero-dollar rule, specifically asking if cost could be capped around $0.50.
+
+**What changed**
+- `api/chat.js` (new) — a Vercel serverless function, the only server-side code in the project. Proxies to the real Anthropic Messages API (`claude-haiku-5-5`, the cheapest current model) using raw `fetch`, not the `@anthropic-ai/sdk` — deliberately, so this function needs no `npm install`/dependency, consistent with the rest of the project. Reads `ANTHROPIC_API_KEY` from a Vercel environment variable (never sent to the browser). Given the same Wikipedia excerpt `app.js` already retrieves (entry 13's `wikiExtract()`), as its *only* allowed factual source, with an explicit instruction not to state anything beyond it. `max_tokens` capped at 250 and `output_config.effort:"low"` to keep real per-message cost low on top of Haiku's already-low price. Has its own best-effort in-memory per-IP rate limit (resets on cold start — not a real ceiling on its own).
+- `src/js/app.js` — `getAIResponse()` now tries `/api/chat` first (sending the question, clicked place/date, the Wikipedia excerpt, and a short rolling `chatHistory`); only falls through to entry 13's local extractive model, then a plain excerpt, if that call fails, isn't configured, or is rate-limited. Added `chatHistory` (reset on `greet()`, capped at 20 entries) for multi-turn context across a session. The Wikipedia retrieval step itself (`topicFor`/`roleTopicFor`/`wikiSearchTitle`/`wikiExtract`) is unchanged — this entry only changes what turns the retrieved excerpt into a reply.
+- `.gitignore` (new) — `.vercel`, `.env`, `.env.local`, so a local API key/Vercel config never gets committed.
+- `CLAUDE.md` — rewrote the top section as a layered list (Claude API -> local extractive model -> plain excerpt), and changed the zero-dollar rule to an explicit, narrow exception for just the chat's Claude API calls, pointing at the Anthropic Console's spend-limit setting as the actual cost ceiling.
+
+**What I checked**
+- `node --check` on `api/chat.js` and the updated `app.js` (temp `.mjs` copy for the latter, since it's an ES module) — no syntax errors.
+- **Not checked — and this matters:** I have no Anthropic API key for this project, so I have not made a single real call through `api/chat.js`. Nothing about the actual request/response shape against the live Haiku API, the system-prompt wording's real effect on groundedness, or error handling for a bad/missing key has been verified against the real API — only written carefully based on documented request shapes used elsewhere. **Also:** the local dev server (`serve.js`) only serves static files — it has no concept of a Vercel serverless function, so `/api/chat` will 404 on `localhost:5173` regardless of whether a key is set locally. The Claude path can only actually run once this is deployed on Vercel with `ANTHROPIC_API_KEY` set there; testing locally will always exercise the entry-13 free fallback instead, which is expected, not a bug.
+- On the $0.50 cap question: told you honestly I'm not certain of the Console's minimum spend-limit increment (it may not go as low as $0.50 — possibly $1 is the floor), and that a limit is a ceiling the account can't exceed, not a guarantee that usage will reach it. Did not verify this in the Console myself (no account access).
+
+**Decisions**
+- **Kept the entry-13 free stack as a fallback rather than replacing it.** The Claude API being unset, down, or rate-limited would otherwise take the whole chat down with it; this way it degrades to "still accurate, just more literal" instead of breaking.
+- **Raw `fetch` over the Anthropic SDK in `api/chat.js`**, even though the SDK is the usual default for Claude API code — this project's own `CLAUDE.md` explicitly avoids npm dependencies everywhere else, and a Vercel function needing `npm install` at deploy time would be the first exception to that. Raw HTTP avoids it entirely.
+- **Reusing entry 13's retrieval step rather than letting Claude search Wikipedia itself** (e.g. via a tool-use loop) — simpler, and keeps the one paid call a single request/response instead of a multi-turn agentic loop that would cost more per question.
+
+---
+
+## 15. Switched `api/chat.js` from Anthropic to Groq (2026-11-30) — Angie
+
+**What I asked for**
+- Asked whether Groq was reliable as an API provider (I fetched Groq's pricing/rate-limits pages live rather than answer from memory — the pages didn't settle whether the free tier needs a card, so I said that honestly and pointed at the account console as the source of truth). Then said you'd gotten a Groq key specifically and wanted it wired in.
+
+**What changed**
+- `api/chat.js` — rewritten for Groq's OpenAI-compatible chat completions API instead of Anthropic's Messages API: endpoint `https://api.groq.com/openai/v1/chat/completions`, `Authorization: Bearer <key>` instead of `x-api-key`, the system prompt is now `messages[0]` with `role:"system"` instead of a separate top-level `system` field, response is read from `choices[0].message.content` instead of a `content` block array, env var is `GROQ_API_KEY` instead of `ANTHROPIC_API_KEY`. Model: `llama-3.3-70b-versatile` (confirmed live against Groq's current docs — I fetched `console.groq.com/docs/models` and `/docs/quickstart` rather than rely on training data, since provider model catalogs and pricing change often; `openai/gpt-oss-120b` is their other current flagship if this one ever gets deprecated).
+- The rest of the stack is untouched: `src/js/app.js`'s `getAIResponse()` still calls `/api/chat` with the same `{message, place, date, excerpt, excerptTitle, history}` body and expects the same `{reply}`/`{error}` shape back, so none of entry 13/14's retrieval, local-model, or plain-excerpt fallback logic needed to change — that boundary was deliberately kept provider-agnostic in entry 14.
+- `CLAUDE.md` — swapped every Anthropic-specific reference (model name, env var, "Claude API", the Console-spend-limit framing) for the Groq equivalents; noted the provider swap itself as a precedent (same OpenAI-compatible shape most hosted-inference providers use, so a future swap only touches this one file).
+
+**What I checked**
+- Live-fetched Groq's own docs pages for the model list and request shape rather than trust memory (provider catalogs/pricing are exactly the kind of thing that goes stale) — confirmed endpoint, auth header, and model IDs before writing any code.
+- `node --check` on the rewritten `api/chat.js`.
+- Sent a real request to the live Groq endpoint with a deliberately invalid key (no real key was ever typed into this chat or logged — I didn't ask you for it) and got back `401`, not a `404`/connection error, confirming the URL path and header shape are correct against the real service, independent of your actual key working.
+- **Not checked:** have not made a single authenticated call — I have no access to your real Groq key, so the system prompt's actual effect on `llama-3.3-70b-versatile`'s groundedness (does it actually stick to the Wikipedia excerpt, the way this was validated for the local extractive model in entry 13, or does it drift the way the small generative models did?) is unverified. Llama-3.3-70B is a much larger, more capable model than the ~0.5B ones that fabricated facts in entry 13, so I'd expect it to follow the "use only this excerpt" instruction far more reliably, but that's an expectation, not a measured result — worth you testing a few real questions once deployed, the same way entry 13 was tested for real before being trusted.
+- Still true from entry 14: `serve.js` only serves static files, so `/api/chat` 404s on `localhost:5173` regardless of provider — this can only be tested for real once deployed on Vercel with `GROQ_API_KEY` set there.
+
+**Decisions**
+- **`llama-3.3-70b-versatile` over `openai/gpt-oss-120b`** — both are current/production on Groq; picked the one Groq's own quickstart defaults to, as the safer "this is the well-trodden path" choice, not because of any benchmarked quality difference I verified myself.
+- **Didn't re-verify Groq's free-tier terms (card required or not) beyond what the docs pages showed** — the user already knows they have a working key, so the open question (does the free tier need a card) is moot for this task; flagged it as unresolved in the earlier turn rather than guessing, and didn't chase it further once it stopped being decision-relevant.
+
+---
+
+## 16. Removed Wikipedia/the local model entirely — the chat now answers straight from Groq's LLM (2026-11-30) — Angie
+
+**What I asked for**
+- Asked for the chat to stop involving Wikipedia and instead use an LLM via the Groq key already added to Vercel, feeding it "the necessary information as it is already doing" (i.e. the clicked place/date context, which was already being sent alongside the Wikipedia excerpt).
+
+**What changed**
+- `src/js/app.js` — deleted the entire retrieval layer built across entries 11-13: `stripQuestionWords()`, `hasNamedEntity()`, `ROLE_SCOPE`/`roleTopicFor()`, `topicFor()`, `wikiSearchTitle()`, `wikiExtract()`, `firstSentences()`, and the `extractAnswer()`/`isModelReady()` local-model branch in `getAIResponse()`. `getAIResponse()` now keeps only the two free deterministic intents (where/location, weather-redirect-to-the-real-weather-page) and otherwise sends the question plus clicked place/date/history straight to `/api/chat` — no excerpt, no page lookup. Removed the now-unused `loadModel`/`extractAnswer`/`isModelReady` import and the model-download-progress IIFE at the bottom of the file. The `greet()` message no longer says answers are "pulled from Wikipedia."
+- Deleted `src/js/ai/localModel.js` and `src/vendor/transformers/` (the vendored transformers.js bundle + its license) entirely — with no excerpt left to extract an answer from, the local QA model had nothing to do.
+- `index.html` — removed the `#modelLoad` progress-bar markup and the `@huggingface/transformers` import-map entry.
+- `src/css/style.css` — removed the now-unused `.modelLoad` rules.
+- `api/chat.js` — dropped the `excerpt`/`excerptTitle` request fields and the two-branch (grounded vs. "no excerpt found, say so") system prompt. Replaced with a single prompt that gives the model the clicked place/date as context and tells it to answer from its own knowledge, with one safety instruction: say so if unsure about a specific detail, rather than inventing one. No other part of `api/chat.js` (model, endpoint, rate limit) changed.
+- `CLAUDE.md` — rewrote the project description to reflect "LLM answers directly, no retrieval step," and said plainly that this reintroduces the hallucination risk the last three entries worked to remove — not hidden in a "decisions" footnote this time, stated up front since it's the main thing someone picking this repo back up needs to know before trusting an answer.
+
+**What checked**
+- `node --check` on the updated `app.js` (temp `.mjs` copy) and `api/chat.js` — no syntax errors.
+- Grepped the whole `src/`, `index.html`, and `api/` for every removed identifier (`wikiExtract`, `wikiSearchTitle`, `extractAnswer`, `isModelReady`, `loadModel`, `localModel`, `transformers`, `ROLE_SCOPE`, `modelLoad`) — zero matches left, so nothing references the deleted code.
+- Re-sent the same invalid-key request to the live Groq endpoint with the updated message shape (system + user, no excerpt fields) — still `401` (bad key, not a shape error), confirming the request format Groq accepts didn't change.
+- **Not checked:** same gap as entry 15 — no real authenticated call has been made (no access to the user's key), so the model's actual behavior against the new, simpler prompt (does it answer naturally, does it flag uncertainty when asked) is unverified until deployed. Also haven't re-tested the full click-to-chat flow in a browser since this edit.
+
+**Decisions**
+- **Told the accuracy tradeoff plainly rather than softening it.** This is a direct reversal of the point of entries 13-15 (don't let the chat state facts it can't back up) — said so clearly in both this entry and `CLAUDE.md`'s opening description, since whoever reads this repo next (including future-me) needs to know the chat can confidently state something wrong now, not discover it.
+- **No fallback message softening either.** If `GROQ_API_KEY` is missing/misconfigured, `getAIResponse()` says so directly (including the env var name) rather than silently degrading to something else, since there's no "something else" left to degrade to.
+- **Deleted the dead code rather than leaving it dormant.** The local model, its vendored library, and the Wikipedia functions were all working correctly as of entry 15 — removed anyway, since unused code with nothing calling it is just confusion for later, not a safety net (it wasn't wired to anything that would still invoke it).
 
 ---

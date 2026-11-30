@@ -372,7 +372,7 @@ function buildRings(R){
 }
 
 /* ---------- city pings ---------- */
-const pingLayer=$("pings"); let selected=null, eventCity=null;
+const pingLayer=$("pings"); let selected=null;
 CITIES.forEach(c=>{
   const el=document.createElement("div");el.className="ping";
   el.innerHTML=`<div class="pulse"></div><div class="ring"></div><div class="dot"></div><div class="tag mono"></div>`;
@@ -383,7 +383,7 @@ function selectCity(c,fly=true){
   selected=c;CITIES.forEach(k=>k.el.classList.toggle("sel",k===c));
   document.querySelectorAll(".region").forEach(r=>r.classList.toggle("sel",r.dataset.n===c?.name));
   if(c&&fly) flyTo(c.lat,c.lon);
-  if(c) showLocationInfo(c.lat,c.lon); else hideLocationInfo();
+  if(c){showLocationInfo(c.lat,c.lon);setChatLocation(c.name,c.lat,c.lon)} else hideLocationInfo();
 }
 function flyTo(lat,lon,zoom){view.tLat=clamp(view.z>1.5?lat:lat*0.85,-85,85);view.tLon=lon;if(zoom)view.tz=zoom;wclear()}
 
@@ -531,6 +531,7 @@ function setProbe(lon,lat){
    <div class="pc-f mono">SAMPLE DATA · ${MONTHS[S.m-1]} ${S.d} ${S.y}</div>`;
   $("probe").style.display="block";
   showLocationInfo(lat,lon);
+  setChatLocation(nc.city.name,lat,lon);
 }
 function clearProbe(){probe=null;$("probe").style.display="none";hideLocationInfo()}
 window.clearProbe=clearProbe;
@@ -656,7 +657,7 @@ function frame(now){
       view.lon+=view.vlon;view.lat=clamp(view.lat+view.vlat,-85,85);view.vlon*=0.9;view.vlat*=0.9;
       if(Math.abs(view.vlon)+Math.abs(view.vlat)>0.01)wclear();
       // gentle auto-spin only at overview zoom, like a screensaver
-      else if(!selected&&!eventCity&&!probe&&view.z<1.3) view.lon+=dt*2.2;
+      else if(!selected&&!probe&&view.z<1.3) view.lon+=dt*2.2;
     }
   }
   const pz=view.z;view.z+=(view.tz-view.z)*Math.min(1,dt*7);if(Math.abs(view.tz-view.z)<0.001)view.z=view.tz;
@@ -768,7 +769,7 @@ function update(){
   box.innerHTML=vals.map(o=>`<div class="region${selected===o.c?" sel":""}" data-n="${o.c.name}"><div class="r"><b></b>${o.c.name}<span class="mono">${o.v.toFixed(2)}</span></div><div class="bar"><i style="width:${o.v*100}%"></i></div></div>`).join("");
   box.querySelectorAll(".region").forEach(r=>r.onclick=()=>selectCity(CITIES.find(c=>c.name===r.dataset.n)));
   CITIES.forEach(c=>c.el.querySelector(".tag").textContent=
-    c===eventCity?`◆ ${c.name.toUpperCase()} · ${currentEvent?.type.k.split(" ")[0]}`:`${c.name.toUpperCase()} · ${Math.abs(c.lat).toFixed(1)}°${c.lat>=0?"N":"S"} · LI ${lightIndex(c,S).toFixed(2)}`);
+    `${c.name.toUpperCase()} · ${Math.abs(c.lat).toFixed(1)}°${c.lat>=0?"N":"S"} · LI ${lightIndex(c,S).toFixed(2)}`);
   if(probe)showLocationInfo(probe.lat,probe.lon);
   onDateChange();
 }
@@ -787,59 +788,70 @@ addEventListener("keydown",e=>{if(e.target.tagName==="INPUT"&&e.target.type!=="r
   if(e.key===" "){e.preventDefault();$("playBtn").click()} if(e.key==="ArrowRight")step(1); if(e.key==="ArrowLeft")step(-1)});
 
 /* =====================================================================
-   AI CHAT (mock) — replace getAIResponse() with a real API call.
+   AI CHAT — answered by a real LLM (Groq, see api/chat.js) from its own
+   knowledge, grounded only by the clicked place/date context sent alongside
+   the question. No retrieval step: no Wikipedia lookup, no local model.
+   Tradeoff accepted deliberately: faster and simpler, but no fact-checking
+   layer against a source — see log.md entry 16.
    ===================================================================== */
-const msgs=$("msgs");let currentEvent=null,chatOpen=false,lastChatDate="";
+const msgs=$("msgs");let chatOpen=false,lastChatDate="",lastChatLocKey="";
+let chatLoc=null; // {name, country, state, lat, lon} — set by selectCity()/setProbe()
+let chatHistory=[]; // [{role,content},...] sent to /api/chat for short-term multi-turn context
 function add(html,cls="bot",who="TERRA AI"){
   const w=document.createElement("div");w.className="who mono"+(cls==="user"?" me":"");w.textContent=who+" · "+new Date().toTimeString().slice(0,5);
   const m=document.createElement("div");m.className="m "+cls;m.innerHTML=html;msgs.append(w,m);msgs.scrollTop=msgs.scrollHeight;return m}
 function typing(ms){return new Promise(r=>{const t=document.createElement("div");t.className="typing";t.innerHTML="<i></i><i></i><i></i>";msgs.appendChild(t);msgs.scrollTop=msgs.scrollHeight;setTimeout(()=>{t.remove();r()},ms)})}
-function chips(list){const c=document.createElement("div");c.className="chips";
-  list.forEach(([label,fn],i)=>{const b=document.createElement("button");b.className="chip"+(i===0?" p":"");b.textContent=label;b.onclick=()=>{c.remove();ask(label,fn)};c.appendChild(b)});
-  msgs.appendChild(c);msgs.scrollTop=msgs.scrollHeight}
-function highlight(c){if(eventCity)eventCity.el.classList.remove("event");eventCity=c;if(c){c.el.classList.add("event");flyTo(c.lat,c.lon)}update()}
 const ds=()=>`${MONTHS_LONG[S.m-1]} ${S.d}, ${S.y}`;
 
-async function introduceEvent(prefix){
-  lastChatDate=ds();
-  currentEvent=eventFor(S);const e=currentEvent,c=e.city;
-  await typing(900);
-  add(`${prefix||"Here's a notable event on"} <b style="color:#fff">${ds()}</b>. I've highlighted its location on the globe.
-   <div class="ev"><div class="k mono"><span>◆ ${e.type.k}</span><i>SAMPLE DATA</i></div><h4>${e.title}</h4>
-   <div class="loc mono">${c.name.toUpperCase()} · ${Math.abs(c.lat).toFixed(1)}°${c.lat>=0?"N":"S"} ${Math.abs(c.lon).toFixed(1)}°${c.lon>=0?"E":"W"}</div>
-   <div class="facts">${e.facts.map(([v,l])=>`<div><b>${fmt(v)}</b><span class="mono">${l}</span></div>`).join("")}</div></div>${e.summary}`);
-  highlight(c);
-  await typing(700);
-  add("Would you like to learn more about this event, or do you have any questions?");
-  chips([["Yes, tell me more",more],["Show it on the globe",showIt],["What else happened this day?",other]]);
+function setChatLocation(name,lat,lon){
+  chatLoc={name,country:countryInfoAt(lat,lon)?.name||null,state:stateInfoAt(lat,lon)?.properties?.name||null,lat,lon};
+  if(chatOpen)maybeGreet();
 }
-async function ask(text,fn){add(text,"user","YOU");await typing(800);if(fn)await fn();else await freeform(text)}
-async function more(){const e=currentEvent,c=e.city,li=lightIndex(c,S),prev=lightIndex(c,{...S,y:Math.max(1990,S.y-5)});
-  add(`Here's more context on <b style="color:#fff">${e.title}</b>:<br><br>• ${c.name}'s light index on this date is <b style="color:#9fe9ff">${li.toFixed(2)}</b>, ${li>=prev?"up":"down"} from ${prev.toFixed(2)} five years earlier.<br>• Ranked <b style="color:#9fe9ff">#${CITIES.map(k=>lightIndex(k,S)).sort((a,b)=>b-a).indexOf(li)+1}</b> of ${CITIES.length} tracked cities.<br>• Try scrubbing the year slider to see how the region changes before and after.`);
-  chips([["Compare with another city",compare],["Pick a new event",()=>introduceEvent("Here's another event from")]]);}
-async function showIt(){selectCity(currentEvent.city,false);flyTo(currentEvent.city.lat,currentEvent.city.lon,6);add(`Zoomed in on <b style="color:#fff">${currentEvent.city.name}</b>. You can now see the coastline and borders in detail. Click anywhere to probe the wind there.`);chips([["Yes, tell me more",more],["Zoom back out",async()=>{view.tz=1;add("Done, back to the full view.")}]]);}
-async function other(){S.d=S.d;const alt=eventFor({y:S.y,m:S.m,d:((S.d+11)%28)+1});currentEvent={...alt};const c=alt.city;
-  add(`Another item in the archive for this date:<div class="ev"><div class="k mono"><span>◆ ${alt.type.k}</span><i>SAMPLE DATA</i></div><h4>${alt.title}</h4><div class="loc mono">${c.name.toUpperCase()}</div></div>${alt.summary}`);
-  highlight(c);chips([["Yes, tell me more",more],["Show it on the globe",showIt]]);}
-async function compare(){const a=currentEvent.city,b=CITIES.filter(c=>c!==a).sort((x,y)=>Math.abs(lightIndex(x,S)-lightIndex(a,S))-Math.abs(lightIndex(y,S)-lightIndex(a,S)))[0];
-  add(`<b style="color:#fff">${a.name}</b> (${lightIndex(a,S).toFixed(2)}) is most similar to <b style="color:#fff">${b.name}</b> (${lightIndex(b,S).toFixed(2)}) on this date. Click either city on the globe for details.`);selectCity(b,false);}
+function placeLabel(){return chatLoc?(chatLoc.country?`${chatLoc.name}, ${chatLoc.country}`:chatLoc.name):null}
+
+async function greet(isDateChange){
+  lastChatDate=ds();lastChatLocKey=chatLoc?`${chatLoc.name}|${chatLoc.lat}|${chatLoc.lon}`:"";
+  chatHistory=[]; // fresh grounding context — don't drag old Q&A into a new place/date
+  const place=placeLabel();
+  $("ctx").textContent=place?`CONTEXT · ${place.toUpperCase()} · ${ds()}`:"CONTEXT · —";
+  if(!place){add("Click anywhere on the globe to set a location, then ask me anything about it.");return}
+  await typing(500);
+  add(isDateChange
+    ? `The date changed — now on <b style="color:#fff">${ds()}</b>, still at <b style="color:#fff">${place}</b>.`
+    : `Welcome to <b style="color:#fff">${place}</b>, on <b style="color:#fff">${ds()}</b>. Ask me anything about this place and time.`);
+}
+function maybeGreet(){
+  const key=chatLoc?`${chatLoc.name}|${chatLoc.lat}|${chatLoc.lon}`:"";
+  if(key&&key!==lastChatLocKey)greet(false);
+}
+async function ask(text){add(text,"user","YOU");await typing(500);add(await getAIResponse(text));}
+
 async function getAIResponse(q){
-  // Replace this with a real call to your AI backend, passing the date + event as context.
-  const t=q.toLowerCase(),c=currentEvent?.city;
-  const hit=CITIES.find(k=>t.includes(k.name.toLowerCase()));
-  if(hit){highlight(hit);return `${hit.name} has a light index of <b style="color:#9fe9ff">${lightIndex(hit,S).toFixed(2)}</b> on ${ds()}. I've moved the globe there.`}
-  if(/where|location/.test(t)&&c)return `It took place in <b style="color:#fff">${c.name}</b> (${c.lat.toFixed(1)}°, ${c.lon.toFixed(1)}°). It's marked in amber on the globe.`;
-  if(/why|cause/.test(t))return `In this demo the events are generated placeholders, so there's no real cause to report yet. Once you connect a real dataset, I'll answer from it.`;
-  if(/how many|number|stat/.test(t)){const s=stats(S);return `On ${ds()} the archive tracks <b style="color:#9fe9ff">${fmt(s.cities)}</b> cities across <b style="color:#9fe9ff">${fmt(s.regions)}</b> active regions, with ${s.points.toFixed(1)}M data points.`}
-  return `Good question! I'm running on placeholder responses right now. Connect <span class="mono" style="color:#9fe9ff">getAIResponse()</span> to an AI API to answer free-form questions about ${ds()}.`;
+  const t=q.toLowerCase();
+  if(/\b(where|location)\b/.test(t)&&chatLoc)
+    return `It's at <b style="color:#fff">${placeLabel()}</b> — ${Math.abs(chatLoc.lat).toFixed(1)}°${chatLoc.lat>=0?"N":"S"} ${Math.abs(chatLoc.lon).toFixed(1)}°${chatLoc.lon>=0?"E":"W"}.`;
+  if(/\b(weather|climate|temperature|forecast|wind|rain|storm)\b/.test(t))
+    return `I don't have live weather built into this chat, but the app does — open the <a href="weather.html" target="_blank" rel="noopener">Weather page</a> for current global conditions from NOAA/NASA.`;
+  try{
+    const res=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({
+      message:q,place:placeLabel(),date:ds(),history:chatHistory,
+    })});
+    const data=await res.json().catch(()=>({}));
+    if(!res.ok||!data.reply)return `Sorry — the AI service didn't answer${data.error?`: ${data.error}`:""}. Make sure GROQ_API_KEY is set in Vercel and the site's been redeployed since.`;
+    chatHistory.push({role:"user",content:q},{role:"assistant",content:data.reply});
+    if(chatHistory.length>20)chatHistory=chatHistory.slice(-20);
+    return data.reply;
+  }catch(e){
+    return "Sorry, I couldn't reach the AI service. Check your connection and try again.";
+  }
 }
-async function freeform(q){add(await getAIResponse(q));}
 $("form").onsubmit=e=>{e.preventDefault();const q=$("q").value.trim();if(!q)return;$("q").value="";ask(q)};
 function openChat(){chatOpen=true;$("chat").classList.add("open");$("left").classList.add("hide");$("coords").classList.add("hide");
-  if(!msgs.children.length||lastChatDate!==ds()){introduceEvent(msgs.children.length?"The date changed. Here's a notable event on":null)}}
-function closeChat(){chatOpen=false;$("chat").classList.remove("open");$("left").classList.remove("hide");$("coords").classList.remove("hide");highlight(null)}
+  const key=chatLoc?`${chatLoc.name}|${chatLoc.lat}|${chatLoc.lon}`:"";
+  if(!msgs.children.length||key!==lastChatLocKey||lastChatDate!==ds())greet(msgs.children.length>0);}
+function closeChat(){chatOpen=false;$("chat").classList.remove("open");$("left").classList.remove("hide");$("coords").classList.remove("hide")}
 $("openChat").onclick=openChat;$("closeChat").onclick=closeChat;
 let dateTimer=null;
-function onDateChange(){if(!chatOpen||playing)return;clearTimeout(dateTimer);dateTimer=setTimeout(()=>{if(lastChatDate!==ds())introduceEvent("The date changed. Here's a notable event on")},900)}
+function onDateChange(){if(!chatOpen||playing)return;clearTimeout(dateTimer);dateTimer=setTimeout(()=>{if(lastChatDate!==ds())greet(true)},900)}
 
 resize();update();requestAnimationFrame(frame);
