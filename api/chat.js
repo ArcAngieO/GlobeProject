@@ -11,13 +11,14 @@
 // OpenAI-compatible (POST /openai/v1/chat/completions, Bearer auth), so this is the same shape
 // you'd use for any OpenAI-compatible provider.
 
-// Groq's docs still list llama-3.3-70b-versatile as production, but this account's key got
-// "does not exist or you do not have access to it" from it -- Groq restricts some models per
-// account/key even when the key works fine otherwise. llama-3.1-8b-instant is a smaller model
-// that's reliably available on free accounts; switch back to a 70B-class model if/when console.groq.com
-// confirms this key has access to one (check the Playground's model dropdown, or GET
-// https://api.groq.com/openai/v1/models with the key to see exactly what it's allowed to use).
-const MODEL = "llama-3.1-8b-instant";
+// This account's org (console.groq.com -> Limits -> Current Limits -> Chat Completions) only has
+// allam-2-7b, openai/gpt-oss-120b, openai/gpt-oss-20b, openai/gpt-oss-safeguard-20b, and
+// qwen/qwen3.8-27b -- no Llama-3.x model at all, which is why both llama-3.3-70b-versatile and
+// llama-3.1-8b-instant failed with "does not exist or you do not have access to it" even though the
+// key itself was valid (confirmed via Groq's own usage dashboard) and those model names are real,
+// current Groq models in general -- just not ones this particular account/org has. gpt-oss-120b is
+// Groq's own current flagship and is on this account's list.
+const MODEL = "openai/gpt-oss-120b";
 
 // Ceiling on how long a single reply is allowed to be (tokens, roughly ~4 chars each). This is a
 // cap, not a target. Raise it if replies are getting cut off mid-sentence; lower it to bound

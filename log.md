@@ -531,3 +531,21 @@ GlobeProject is a website with an interactive globe that lets you view major eve
 
 **Decisions**
 - **Picked a smaller model as the fix rather than debugging Groq-side account permissions**, since I have no access to the user's Groq account/console to diagnose the restriction directly — fastest path back to a working deploy, at the cost of lower answer quality than the 70B model this session originally chose and tested against.
+
+---
+
+## 20. Found the actual root cause of entry 19's bug and fixed it for real (2026-11-30) — Angie
+
+**What I asked for**
+- The entry-19 fix (`llama-3.1-8b-instant`) didn't work either — same "does not exist or you do not have access to it" error, now naming the new model. Asked me to stop pushing guesses and help diagnose properly; walked through isolating it (Groq Playground worked fine with the account's own models, ruling out the account being fully blocked) and then found Groq's own **Limits -> Current Limits -> Chat Completions** page, which lists exactly which models this account/org actually has: `allam-2-7b`, `openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `openai/gpt-oss-safeguard-20b`, `qwen/qwen3.8-27b`. No Llama-3.x model is on that list at all.
+
+**What changed**
+- `api/chat.js` — `MODEL` changed from `llama-3.1-8b-instant` to `openai/gpt-oss-120b`.
+
+**What checked**
+- The actual root cause this time came from the user reading their own Groq dashboard's Limits page directly, not from me fetching Groq's general public docs (which only describe what models exist in general, not what a given account/org has been granted) — that's exactly why entries 15/16/19's live-doc-fetch approach kept missing this: the public docs pages don't show per-account model grants, only the full catalog.
+- `node --check` on the updated `api/chat.js`.
+- **Not checked, same limitation as entries 15/16/19:** no access to the user's Groq key myself, so still haven't made one authenticated call against the live API. This time the model name itself is confirmed correct for this account (it's literally on the account's own Limits page), which the previous two guesses were not — but the request/response handling in `api/chat.js` beyond the model name is still unverified against a real response.
+
+**Decisions**
+- **Stopped guessing model names from public documentation and asked the user to check their account's actual Limits/model-access page instead** — the right fix after two wrong guesses (entries 16, 19) was to find account-specific ground truth, not try a third plausible-sounding model name.
