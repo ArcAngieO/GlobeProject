@@ -269,3 +269,57 @@ GlobeProject is a website with an interactive globe that lets you view major eve
 - **Only recent weather:** GFS covers roughly the last few years on AWS plus 16 days ahead. Historical weather (e.g. ERA5 back to 1940) would need data prepared ahead of time; left for later.
 
 ---
+
+## 11. Real events from NOAA NCEI (earthquakes, eruptions, tsunamis) on the Explore globe, plus a searchable chat (2026-11-30) — Trenten
+
+**What I asked for**
+- Start on the NCEI data (planned in the discussion before entry 10: NOAA's significant earthquake and volcano databases as the first real event data, then a query layer the AI chat can use).
+
+**What changed**
+- Worked on a new branch, `ncei-events`, from `main` (after PR #4 merged).
+- Checked the source first. NCEI's Hazard Service API (`https://www.ngdc.noaa.gov/hazel/hazard-service/api/v1/`) is free, needs no key, allows cross-origin reads, and pages 200 records at a time. It has 6,698 earthquakes (from 2150 BCE), 903 volcanic eruptions (from 4360 BCE) and 3,141 tsunami events. Tsunamis are in the same database, so I included them. Confirmed NCEI's own detail-page URL pattern (`/hazel/view/hazards/{earthquake|volcano|tsunami}/event-more-info/{id}`) from their site's code, so every event links to its official record.
+- `scripts/fetch-ncei.js` (new) — one-off download script (Node built-ins only). It fetches all pages with retries, normalises everything into the project's **shared event format** (see `CLAUDE.md`), and writes `src/data/events.js`:
+  - 9,124 events: 6,635 earthquakes, 903 eruptions, 1,586 tsunamis, from 4360 BCE to Nov 2026, about 2.1 MB.
+  - Skipped 529 records with no location, and 1,089 tsunamis that NCEI itself rates as questionable, very doubtful or erroneous.
+  - Builds readable names ("M7.5 earthquake · Indonesia: Sulawesi"), a 0–1 significance score (physical size plus human impact), and links between related events (an earthquake and the tsunami it caused).
+  - Fixed two data issues found while testing: acronyms getting title-cased ("Usa", "Uk"), and tsunamis double-counting deaths. NCEI's "total" figures for a tsunami include its source earthquake, so the 2010 Haiti tsunami showed 316,000 deaths instead of about 7. Tsunamis now use their own figures; earthquakes and eruptions keep totals, which cover the secondary effects they caused.
+- `src/js/app.js`:
+  - **Events layer:** `events.js` is loaded in the background once the globe is up, and every event is one GPU point (amber = earthquake, red = eruption, blue = tsunami). Size comes from significance. Events show within ± (dial span ÷ 30) years of the selected date (about ±4 years in Modern, about ±80 years in Ancient) and get brighter the closer they are to the date. There's a new **◆ EVENTS** toggle in the layer bar.
+  - **Click/hover:** hovering a marker shows its name and date in the existing tooltip. Clicking opens an event card with magnitude, VEI, wave height, cause, deaths, injuries, damage, homes lost, linked events (clickable) and a "NOAA NCEI RECORD ↗" link. It also fills the left panel with the event.
+  - **`showEventById()`** jumps the timeline (switching era if needed) and the globe to an event.
+  - **`searchEvents()`** is the query layer: filter by time range, type, country, text or distance from a point, and sort by significance, deaths, size or date.
+  - **Chat:** replaced the placeholder "sample data" events.
+    - Opening it shows the most significant real event near the selected date, with "Tell me more", "Show it up close" and "What else happened around then?".
+    - Typed questions go through `parseQuestion()`, simple rules (types, "deadliest", "biggest", "earliest", "most recent", years, decades, centuries, BCE, "between X and Y", countries plus aliases like "America", volcano names, "around then") that turn into a `searchEvents()` call, answered with a clickable list.
+    - Still no AI model ($0, instant). A model would later replace just the parsing step and call `searchEvents()` as a tool.
+  - Removed the now-unused placeholder event generator (`EVENT_TYPES`, `eventFor()`).
+  - **Fixed an older bug in `dim()` (days in a month):** it built the date in 1900, which isn't a leap year, so every February had 28 days and 29 Feb 1960 showed as the 28th.
+- `index.html` — EVENTS layer button; the era-strip note now gives the real event count instead of "archive data covers 1990–2026".
+- `src/css/style.css` — event card title, link and chat list styles.
+- `CLAUDE.md`, `README.md` — the script, the data format, the query layer and how to refresh the data.
+
+**What I checked**
+- In Claude's built-in browser at 1440×900, on the already-running local server:
+  - Events load (count shows 9,124) with no script errors.
+  - Markers draw and filter by date, and showing an event jumps the date (Sulawesi 2018 card: M7.5, MMI 9, 4,340 deaths, linked tsunami).
+  - A real pointer click on the Krakatau marker opened its card, and hovering showed the tooltip.
+- **Chat questions tested:**
+  - "deadliest earthquakes in Japan" → 1923 Kantō first.
+  - "eruptions in the 1800s" / "19th century" → Tambora, Krakatau.
+  - "tsunamis between 1900 and 1950" works.
+  - "biggest earthquakes ever" → Chile 1960 M9.5, Alaska 1964, Sumatra 2004.
+  - "Vesuvius" → its eruptions, including 79 CE. Initially it wrongly searched the USA, because the alias "us" matched inside "vesuvius"; fixed with whole-word matching.
+  - "what happened around then" → events within ±4 years of the date.
+  - "500 BCE" → widened the search, then honestly said nothing was recorded.
+  - "deadliest tsunamis in the USA" works.
+- Also caught and fixed: the opening event was outside the date window (it picked Feb 2023 for June 2018), and an answer described the date after jumping instead of before.
+- **Not checked:** narrow/mobile widths (the card can sit under the timeline panel on narrow screens), other browsers, the deployed Vercel copy, and how 9,000 markers look on very old or slow GPUs. Each NCEI detail link was built from the URL pattern; I didn't open every one.
+
+**Decisions**
+- **Download ahead of time, commit the data** (not live API calls from each visitor's browser): NCEI history rarely changes, so a static file is faster, works offline and doesn't depend on NCEI being up. The trade-off is that someone has to re-run the script to pick up new events.
+- **Tsunamis: probable/definite only.** NCEI marks over a third of its tsunami records as questionable or worse; including them would put doubtful ancient events on the globe as if they were fact.
+- **Date window = dial span ÷ 30:** shows a readable number of markers in every era, instead of a fixed ±N years that would be empty in Ancient times and crowded in Modern ones.
+- **Rule-based chat first:** it costs nothing and runs instantly, and it shapes `searchEvents()` into the tool an AI model will call later. Which model (in-browser, or a free tier behind a Vercel function) is still open.
+- Left the placeholder parts that aren't events (light index, "Top regions", the left-panel global stats) alone. They're still sample data, and the era note says so.
+
+---
