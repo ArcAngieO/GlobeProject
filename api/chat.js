@@ -127,24 +127,74 @@ function cleanHistory(history) {
   return out;
 }
 
+// "take me to ..." (app.js timeTravel()) for a request that isn't a NOAA-tracked disaster: asks the
+// model to resolve a historical place/time reference (a person, era, event) into strict JSON the
+// browser can fly the globe and timeline to. No tools, no history -- single-shot, short, cheap. Like
+// any question outside NOAA's records, this has no retrieval step and can be confidently wrong.
+const LOCATE_SYSTEM = `Resolve a short phrase naming a historical place, era, person or event into the single best-matching place and year. Respond with ONLY strict JSON, no prose, no markdown, no code fences, in exactly this shape: {"lat":<number>,"lon":<number>,"year":<integer, negative for BCE>,"month":<integer 1-12, optional>,"day":<integer 1-31, optional>,"label":"<short description under 60 chars, e.g. \\"Stratford-upon-Avon, England, 1600\\">"}. Pick the place and a representative year most associated with the subject. If you cannot confidently identify both a place and an approximate year, respond with exactly {"error":"unknown"}.`;
+
+async function handleLocate(message, res) {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) {
+    res.status(500).json({ error: "Server is missing GROQ_API_KEY." });
+    return;
+  }
+  try {
+    const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model: MODEL,
+        max_completion_tokens: 150,
+        reasoning_effort: REASONING_EFFORT,
+        include_reasoning: false,
+        temperature: 0,
+        messages: [
+          { role: "system", content: LOCATE_SYSTEM },
+          { role: "user", content: str(message, 300) },
+        ],
+      }),
+    });
+    const data = await r.json();
+    if (!r.ok) {
+      res.status(r.status).json({ error: data?.error?.message || "Groq API error." });
+      return;
+    }
+    res.status(200).json({ reply: data.choices?.[0]?.message?.content || "" });
+  } catch (err) {
+    res.status(502).json({ error: "Could not reach the AI service." });
+  }
+}
+
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") {
     res.status(405).json({ error: "Method not allowed" });
     return;
   }
 
-  const { message, place, lat, lon, date, history, steps } = req.body || {};
+  const { message, place, lat, lon, date, history, steps, mode } = req.body || {};
   if (!message || typeof message !== "string") {
     res.status(400).json({ error: "Missing message." });
     return;
   }
+
+  const ip = (req.headers["x-forwarded-for"] || "").split(",")[0].trim() || "unknown";
+
+  if (mode === "locate") {
+    if (rateLimited(ip)) {
+      res.status(429).json({ error: "Too many messages -- please wait a bit and try again." });
+      return;
+    }
+    await handleLocate(message, res);
+    return;
+  }
+
   const toolMsgs = cleanSteps(steps);
   if (!toolMsgs) {
     res.status(400).json({ error: "Bad tool steps." });
     return;
   }
 
-  const ip = (req.headers["x-forwarded-for"] || "").split(",")[0].trim() || "unknown";
   if (!toolMsgs.length && rateLimited(ip)) {
     res.status(429).json({ error: "Too many messages -- please wait a bit and try again." });
     return;

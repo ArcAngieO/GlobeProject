@@ -950,3 +950,29 @@ Add the Titanic's voyage to the map: the route, where it hit the iceberg, and wh
 - **Show the disagreements instead of hiding them.** The CQD position, the inquiries' collision position and the wreck don't agree. Each is shown, labelled and sourced, and the notes say which is which.
 - **The certainty labels are part of the "no sample data" rule.** A reconstructed or approximate point is labelled on its card, never shown as if it were recorded.
 - **Encyclopedia Titanica wasn't used:** the site refused automated access. Every source used is linked from the cards.
+
+## 29. "Take me to ..." in the chat: jumps the globe and timeline to the time/place asked about (2026-12-06) — Angie
+
+**What I asked for**
+When the chat message contains "take me to" (e.g. "Can you take me to the time when Shakespeare was alive"), fly the globe to the place and set the date to match, with the historical-era display updating too if the era changes. Try NOAA's own records first when the question is about a disaster; only ask Groq when it isn't.
+
+**What changed**
+- **`src/js/app.js`:**
+  - `getAIResponse()` now checks for `/\btake me (?:back )?to\b/i` before any other intent and routes to a new `timeTravel(q)`.
+  - `timeTravel()` strips the trigger phrase, then runs the existing `parseQuestion()` against what's left. If it names a disaster type or a known volcano (the same gate `getAIResponse()` already uses for the NOAA search path), it looks up the best-matching real NOAA record with `searchEvents()` and jumps there — free, instant, can't hallucinate.
+  - If it isn't a NOAA-tracked disaster (or nothing matched), it falls back to Groq via a new `resolveTimeTravel()`, which POSTs `{mode:"locate", message}` to `/api/chat` and expects back strict JSON (`lat`, `lon`, `year`, optional `month`/`day`, `label`). Like any question outside NOAA's records, this has no retrieval step and can be confidently wrong about the place or year.
+  - New `jumpToTime(lat,lon,y,m,d)` is the same era-aware jump `showEventById()` already did (switch `yearMin`/`yearMax` to the matching `ERAS` entry and rebuild the histogram/ticks if the target year is outside the current dial range, then set `S.y/S.m/S.d`, `update()`, `flyTo()`) factored out so both can use it. `update()` already calls `markEra()`, so the historical-era strip updates on its own — no separate code needed for that part.
+- **`api/chat.js`:** a new `mode:"locate"` branch in the handler, checked before the existing tool-step validation (which only applies to the normal chat path). It calls Groq once, no tools, no history, `temperature:0`, a 150-token cap, with a system prompt asking for the JSON shape above (or `{"error":"unknown"}` if it can't place both). Reuses the same per-IP rate limiter and missing-key handling as the normal path.
+
+**What I checked**
+- `node --check` on both edited files.
+- Local server starts and serves the page (`npm start`); couldn't exercise the chat UI itself in a browser this session — no browser tool was available, so **not checked in the browser** (the Weather-page/UI testing CLAUDE.md asks for didn't happen here; this still needs a real run-through, including the historical-era display actually switching on screen).
+- Stubbed `fetch` in Node (the same offline method log.md entry 21 used) and called the `api/chat.js` handler directly:
+  - `mode:"locate"` with a stubbed Groq response returns the JSON reply unchanged, and still returns a clean `500` when `GROQ_API_KEY` is unset.
+  - The existing non-locate chat path still returns a normal `{reply}` after the refactor (no regression from adding the new branch).
+- Loaded the real `src/data/events.js` in Node and confirmed the 1906 San Francisco earthquake record exists (`lat 37.67, lon -122.48, y 1906, m 4, d 18`) and that `parseQuestion()`'s disaster gate (`f.types`) would fire for an "earthquake" question.
+
+**Decisions**
+- **NOAA-first, Groq-fallback, per the request.** Reused the exact disaster-detection gate (`f.types||f.text` from `parseQuestion()`) `getAIResponse()` already uses, so "take me to" treats disasters the same way the rest of the chat does.
+- **Known limitation, not introduced by this change:** `parseQuestion()` only extracts place text for NOAA's own country names or known volcano names, not arbitrary city names. So "take me to the 1906 San Francisco earthquake" correctly detects it's an earthquake question but, among several 1906 quakes tied at the top significance score, may not land on the San Francisco one specifically. This is shared with the existing `searchEventsReply()` list-question path and wasn't fixed here — would need teaching `parseQuestion()` to recognize place names beyond countries/volcanoes.
+- **The Groq fallback is a single-shot JSON call, no tool use.** `search_events` wouldn't help it place something like "when Shakespeare was alive," so the new `locate` mode skips tools and history entirely to keep it fast and cheap.
