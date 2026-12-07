@@ -1,0 +1,96 @@
+// Historical voyages drawn on the Explore globe (log.md entry 28). Hand-assembled from cited sources:
+// every point carries `src` (keys into `sources`) and `certainty`:
+//   "recorded"      — stated in a primary or official source (1912 inquiry records, UK legislation, survey positions)
+//   "reconstructed" — a researcher's estimate from the evidence (e.g. Samuel Halpern's track analysis)
+//   "approximate"   — a place's general location, or a waypoint added only so the line stays at sea; not a recorded position
+// Coordinates are decimal degrees (south / west negative). 1912 notation like "41.51 N" in the Senate
+// report means degrees.minutes (41°51′), and is converted that way here.
+// Track `leg`: "sailed" (where the ship actually went), "drift" (after the engines stopped), "planned" (never sailed).
+const VOYAGES=[
+{
+  id:"titanic-1912",
+  name:"RMS Titanic's maiden voyage",
+  ship:"RMS Titanic",
+  from:{y:1912,m:4,d:10}, to:{y:1912,m:4,d:15},
+  summary:"Southampton → Cherbourg → Queenstown → New York. Struck an iceberg at 11:40 p.m. ship's time on 14 April 1912 and sank at 2:20 a.m. on 15 April; about 1,500 people died.",
+  sources:{
+    botRoute:{title:"British Wreck Commissioner's Inquiry report, \"Route Followed\" (Titanic Inquiry Project)",url:"https://www.titanicinquiry.org/BOTInq/BOTReport/botRepRoute.php"},
+    boxhallBOT:{title:"Boxhall, British Inquiry day 13, Q15315–16 (course altered 5.50 p.m., S. 86 W. true) and Q15389/Q15642 (CQD position)",url:"https://www.titanicinquiry.org/BOTInq/BOTInq13Boxhall01.php"},
+    boxhallUS:{title:"Boxhall, US Senate Inquiry day 3: \"Forty-one, forty-six, north; fifty, fourteen west\"",url:"https://www.titanicinquiry.org/USInq/AmInq03Boxhall04.php"},
+    lightoller:{title:"Lightoller, British Inquiry day 11, Q13498–99 (\"S. 86 W.\" true)",url:"https://www.titanicinquiry.org/BOTInq/BOTInq11Lightoller01.php"},
+    senate:{title:"US Senate Inquiry report, \"The Voyage\" (daily runs 464/519/546 nmi; ice warnings)",url:"https://www.titanicinquiry.org/USInq/USReport/AmInqRep04.php"},
+    halpernTrack:{title:"Samuel Halpern, \"Eleven Hours and 40 Minutes\" (reconstructed track; noon 14 April; 5:50 p.m. turn; 7:30 p.m. fix)",url:"http://www.titanicology.com/GroundTrack.htm"},
+    halpernNoon12:{title:"Samuel Halpern, \"Working Them Up\" (approximate noon position 12 April)",url:"http://titanicology.com/WorkingThemUp.htm"},
+    halpernCollision:{title:"Samuel Halpern, \"Collision Point\" (collision and stopping point; Ballard's wreck positions; MAIB 1992 estimate)",url:"http://www.glts.org/articles/halpern/collision_point.html"},
+    ukOrder:{title:"The Protection of Wrecks (RMS Titanic) Order 2003, article 3 (designated area: 1 km around 41° 43·84′N 49° 57·23′W)",url:"https://www.legislation.gov.uk/uksi/2003/2496/article/3/made"},
+    wikiWreck:{title:"Wikipedia, \"Wreck of the Titanic\"",url:"https://en.wikipedia.org/wiki/Wreck_of_the_Titanic"},
+    wikidata:{title:"Wikidata Q25173 (RMS Titanic), coordinate location",url:"https://www.wikidata.org/wiki/Q25173"},
+    wikiSinking:{title:"Wikipedia, \"Sinking of the Titanic\" (itinerary and times)",url:"https://en.wikipedia.org/wiki/Sinking_of_the_Titanic"},
+    noaa:{title:"NOAA, RMS Titanic (depth about 3,800 m; protection)",url:"https://www.noaa.gov/rms-titanic"},
+    wikiSouthampton:{title:"Wikipedia, \"Port of Southampton\"",url:"https://en.wikipedia.org/wiki/Port_of_Southampton"},
+    wikiCherbourg:{title:"Wikipedia, \"Cherbourg Harbour\"",url:"https://en.wikipedia.org/wiki/Cherbourg_Harbour"},
+    wikiRoches:{title:"Wikipedia, \"Roche's Point Lighthouse\"",url:"https://en.wikipedia.org/wiki/Roche%27s_Point_Lighthouse"},
+    wikiFastnet:{title:"Wikipedia, \"Fastnet Lighthouse\"",url:"https://en.wikipedia.org/wiki/Fastnet_Lighthouse"},
+    wikiNantucket:{title:"Wikipedia, \"Lightship Nantucket\"",url:"https://en.wikipedia.org/wiki/Lightship_Nantucket"},
+    wikiAmbrose:{title:"Wikipedia, \"Ambrose Light\"",url:"https://en.wikipedia.org/wiki/Ambrose_Light"},
+    wikiChelsea:{title:"Wikipedia, \"Chelsea Piers\" (White Star Line Pier 59)",url:"https://en.wikipedia.org/wiki/Chelsea_Piers"},
+  },
+  // the line on the globe, in order
+  track:[
+    {ref:"southampton",leg:"sailed"},
+    {lat:50.667,lon:-0.95,leg:"sailed",approx:true,note:"via the Solent and Spithead, east of the Isle of Wight (approximate)"},
+    {ref:"cherbourg",leg:"sailed"},
+    {lat:49.95,lon:-5.95,leg:"sailed",approx:true,note:"round Land's End (approximate)"},
+    {ref:"queenstown",leg:"sailed"},
+    {lat:51.55,lon:-8.53,leg:"sailed",approx:true,note:"off the Old Head of Kinsale (approximate)"},
+    {lat:51.48,lon:-8.95,leg:"sailed",approx:true,note:"off Galley Head (approximate)"},
+    {ref:"fastnet",leg:"sailed"},
+    {ref:"noon12",leg:"sailed"},
+    {ref:"noon14",leg:"sailed"},
+    {ref:"turn",leg:"sailed"},
+    {ref:"fix730",leg:"sailed"},
+    {ref:"collision",leg:"sailed"},
+    {ref:"stop",leg:"sailed"},
+    {ref:"sinking",leg:"drift"},
+  ],
+  planned:[ // the rest of the intended route, from the collision
+    {ref:"collision"},
+    {ref:"nantucket"},
+    {ref:"ambrose"},
+    {ref:"pier59"},
+  ],
+  points:[
+    {id:"southampton",kind:"port",name:"Southampton",lat:50.8965,lon:-1.3968,when:"Departed shortly after noon, 10 April 1912",certainty:"approximate",note:"Port of Southampton (the general port position, not the exact berth).",src:["wikiSouthampton","wikiSinking","botRoute"]},
+    {id:"cherbourg",kind:"port",name:"Cherbourg",lat:49.659072,lon:-1.611729,when:"Evening of 10 April 1912",certainty:"approximate",note:"Called at Cherbourg Harbour; passengers came out on the tenders Nomadic and Traffic.",src:["wikiCherbourg","wikiSinking"]},
+    {id:"queenstown",kind:"port",name:"Queenstown (Cobh)",lat:51.793,lon:-8.2546,when:"Around midday 11 April 1912; sailed in the afternoon",certainty:"approximate",note:"Anchored off Roche's Point at the mouth of Cork Harbour; the marker is the lighthouse position. Her last port of call.",src:["wikiRoches","wikiSinking","botRoute"]},
+    {id:"fastnet",kind:"waypoint",name:"Fastnet Light",lat:51.39328,lon:-9.60494,when:"11 April 1912",certainty:"recorded",note:"Start of the Outward Southern Track: a great circle from the Fastnet Light to 42° N 47° W.",src:["botRoute","wikiFastnet"]},
+    {id:"noon12",kind:"position",name:"Noon, 12 April",lat:50.1,lon:-20.7167,when:"Noon, 12 April 1912",certainty:"reconstructed",note:"Approximate noon position (50° 06′ N, 20° 43′ W). Day's run to noon: 464 nmi per the US Senate report, 484 per Halpern.",src:["halpernNoon12","senate"]},
+    {id:"noon14",kind:"position",name:"Noon, 14 April",lat:43.0283,lon:-44.5233,when:"Noon, 14 April 1912",certainty:"reconstructed",note:"43° 01.7′ N, 44° 31.4′ W, about 126 nmi before the Corner. Day's run: 546 nmi.",src:["halpernTrack","senate"]},
+    {id:"corner",kind:"waypoint",name:"\"The Corner\" (42° N 47° W)",lat:42,lon:-47,when:"Planned turning point",certainty:"recorded",note:"The turning point of the Outward Southern Track, where ships turned for New York.",src:["botRoute","boxhallBOT"]},
+    {id:"turn",kind:"position",name:"Course altered, 5:50 p.m.",lat:41.9333,lon:-47.0667,when:"5:50 p.m. ship's time, 14 April 1912",certainty:"reconstructed",note:"\"The course was altered at 5.50\" to S. 86 W. true (Boxhall; Lightoller). Position 41° 56′ N, 47° 04′ W from Halpern's reconstruction.",src:["boxhallBOT","lightoller","halpernTrack"]},
+    {id:"fix730",kind:"position",name:"Star sight, 7:30 p.m.",lat:41.875,lon:-47.9,when:"7:30 p.m. ship's time, 14 April 1912",certainty:"reconstructed",note:"Lightoller's stellar fix, as reconstructed (41° 52.5′ N, 47° 54′ W). Boxhall worked the CQD position forward from it.",src:["halpernTrack","boxhallBOT"]},
+    {id:"ice-baltic",kind:"ice",name:"Ice reported by the Baltic",lat:41.85,lon:-49.8667,when:"Warning received 14 April 1912",certainty:"recorded",note:"\"latitude 41.51 north, longitude 49.52 west\" (41° 51′ N, 49° 52′ W): icebergs and field ice.",src:["senate"]},
+    {id:"ice-californian",kind:"ice",name:"Ice reported by the Californian",lat:42.05,lon:-49.15,when:"Warning sent 14 April 1912",certainty:"recorded",note:"\"Latitude 42.3 north, longitude 49.9 west. Three large bergs 5 miles to southward of us.\" About 19 miles north of the track.",src:["senate"]},
+    {id:"ice-amerika",kind:"ice",name:"Ice reported by the Amerika",lat:41.45,lon:-50.1333,when:"Warning relayed 14 April 1912",certainty:"recorded",note:"\"41.27 N., 50.8 W.\" (41° 27′ N, 50° 08′ W), about 19 miles south of the course.",src:["senate"]},
+    {id:"collision",kind:"collision",name:"Iceberg collision (estimated)",lat:41.7583,lon:-49.9167,when:"11:40 p.m. ship's time, 14 April 1912 (about 02:38 GMT, 15 April)",certainty:"reconstructed",note:"No collision position was ever recorded. Halpern's estimate: 41° 45.5′ N, 49° 55′ W, worked back from the wreck. The UK MAIB's 1992 estimate is about 1.5 nmi further north (41° 47′ N, 49° 55′ W).",src:["halpernCollision"]},
+    {id:"stop",kind:"position",name:"Where she stopped",lat:41.7667,lon:-49.9333,when:"Shortly after midnight, 15 April 1912",certainty:"reconstructed",note:"41° 46′ N, 49° 56′ W. She then drifted south with the current while sinking.",src:["halpernCollision"]},
+    {id:"cqd",kind:"cqd",name:"Distress position radioed (CQD)",lat:41.7667,lon:-50.2333,when:"Sent about 00:15, 15 April 1912",certainty:"recorded",note:"\"Forty-one, forty-six, north; fifty, fourteen west\" (Boxhall), worked up from the 7:30 p.m. fix at an assumed 22 knots. About 13 nmi west of where she really was; the Carpathia still found the lifeboats.",src:["boxhallUS","boxhallBOT"]},
+    {id:"sinking",kind:"wreck",name:"Sinking point (boiler field)",lat:41.72556,lon:-49.94694,when:"Sank 2:20 a.m. ship's time, 15 April 1912",certainty:"recorded",note:"41° 43′ 32″ N, 49° 56′ 49″ W: centre of the boiler field, where she broke apart (Ballard's survey position). Depth about 3,800 m.",src:["halpernCollision","wikiWreck","noaa"]},
+    {id:"stern",kind:"wreck",name:"Wreck: stern section",lat:41.72667,lon:-49.94833,when:"On the seabed since 15 April 1912; found 1 September 1985",certainty:"recorded",note:"41° 43.6′ N, 49° 56.9′ W (Ballard's position, as quoted in the MAIB's 1992 report). The stern is about 105 m long and badly broken up.",src:["halpernCollision","wikiWreck"]},
+    {id:"bow",kind:"wreck",name:"Wreck: bow section (probable)",lat:41.7325,lon:-49.94694,when:"On the seabed since 15 April 1912; found 1 September 1985",certainty:"approximate",note:"41° 43′ 57″ N, 49° 56′ 49″ W: the position published on Wikidata and Wikipedia, which doesn't say which part of the ship it marks. It sits about 750 m north of the stern, matching the ~600 m bow–stern gap, so it's probably the bow. The bow is about 140 m long and largely intact.",src:["wikidata","wikiWreck"]},
+    {id:"ukzone",kind:"zone",name:"Protected wreck site (UK)",lat:41.73067,lon:-49.95383,radiusKm:1,when:"Designated 2003",certainty:"recorded",note:"The UK's designated area: everything within 1 km of 41° 43·84′ N, 49° 57·23′ W. The wreck is also protected under the UK–US international agreement (in force 2019) and, since 2012, UNESCO's underwater heritage convention.",src:["ukOrder","noaa","wikiWreck"]},
+    {id:"nantucket",kind:"planned",name:"Nantucket lightship (planned)",lat:40.61722,lon:-69.61833,when:"Never reached",certainty:"approximate",note:"The route passed just south of the Nantucket Shoals lightship before New York (lightship station shown).",src:["botRoute","wikiNantucket"]},
+    {id:"ambrose",kind:"planned",name:"Ambrose Channel (planned)",lat:40.45,lon:-73.8,when:"Never reached",certainty:"approximate",note:"Approach to New York Harbor (Ambrose Light position shown; the 1912 lightship station was nearby).",src:["wikiAmbrose"]},
+    {id:"pier59",kind:"planned",name:"New York, Pier 59 (planned)",lat:40.74667,lon:-74.01028,when:"Due about 17 April 1912; never reached",certainty:"approximate",note:"White Star Line Pier 59, Chelsea Piers. The Carpathia landed Titanic's lifeboats here (complex position shown).",src:["wikiChelsea"]},
+  ],
+  // where to put the ship marker for each day of the voyage
+  days:[
+    {date:"1912-04-10",ref:"cherbourg",label:"Evening of 10 April: off Cherbourg"},
+    {date:"1912-04-11",ref:"queenstown",label:"11 April: off Queenstown"},
+    {date:"1912-04-12",ref:"noon12",label:"Noon, 12 April (reconstructed)"},
+    {date:"1912-04-13",along:{from:"noon12",nm:519},label:"Noon, 13 April (estimated from the 519 nmi day's run)"},
+    {date:"1912-04-14",ref:"noon14",label:"Noon, 14 April (reconstructed)"},
+    {date:"1912-04-15",ref:"sinking",label:"15 April: sank at 2:20 a.m."},
+  ],
+},
+];

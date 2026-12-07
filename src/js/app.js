@@ -41,7 +41,7 @@ const smoothstep=(a,b,x)=>{x=Math.max(0,Math.min(1,(x-a)/(b-a)));return x*x*(3-2
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const ZMIN=0.75, ZMAX=40;
 const view={lon:18,lat:12,vlon:0,vlat:0,tLon:null,tLat:null,z:1,tz:1};
-const LAYERS={wind:true,grid:true,borders:true,events:true};
+const LAYERS={wind:true,grid:true,borders:true,events:true,voyages:true};
 
 function decode(b64){const s=atob(b64),a=new Uint8Array(s.length);for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);return a}
 const landBits=decode(EARTH.land), LW=EARTH.landW, LH=EARTH.landH;
@@ -338,7 +338,7 @@ function setWind(u,v,label){
   WIND.u=u;WIND.v=v;WIND.label=label;wclear();P.n=0;
   const b=document.querySelector('[data-layer="wind"]');
   if(b){b.classList.toggle("nodata",!u);b.title=u?`Wind: ${label}`:`No wind shown: ${label}`}
-  if(probe&&!shownEvent)setProbe(probe.lon,probe.lat);
+  if(probe&&!shownEvent&&!shownVoyage)setProbe(probe.lon,probe.lat); // don't replace an open event/voyage card
   updateRealStats();
 }
 async function loadWind(){
@@ -457,7 +457,7 @@ function hideLocationInfo(){
 let probe=null;
 const dirName=a=>["N","NE","E","SE","S","SW","W","NW"][Math.round(((a%360)+360)%360/45)%8];
 function setProbe(lon,lat){
-  probe={lon,lat,v:vec(lat,lon)};shownEvent=null;
+  probe={lon,lat,v:vec(lat,lon)};shownEvent=null;shownVoyage=null;
   const [u,v]=windAt(lon,lat),sp=Math.hypot(u,v)*3.6,from=(Math.atan2(-u,-v)/D2R+360)%360;
   const land=landAt(lat,lon), nc=nearestCity(lat,lon);
   $("probeCard").innerHTML=`<div class="pc-h mono"><span>${Math.abs(lat).toFixed(2)}°${lat>=0?"N":"S"} ${Math.abs(lon).toFixed(2)}°${lon>=0?"E":"W"}</span><button class="pc-x" onclick="clearProbe()">×</button></div>
@@ -469,7 +469,7 @@ function setProbe(lon,lat){
   showLocationInfo(lat,lon);
   setChatLocation(nc.city.name,lat,lon);
 }
-function clearProbe(){probe=null;shownEvent=null;$("probe").style.display="none";hideLocationInfo()}
+function clearProbe(){probe=null;shownEvent=null;shownVoyage=null;$("probe").style.display="none";hideLocationInfo()}
 window.clearProbe=clearProbe;
 
 /* =====================================================================
@@ -578,7 +578,7 @@ function eventRows(e){
 }
 let shownEvent=null;
 function showEvent(e,fly=false){
-  shownEvent=e;
+  shownEvent=e;shownVoyage=null;
   probe={lon:e.lon,lat:e.lat,v:e._v};
   $("probeCard").innerHTML=`<div class="pc-h mono"><span style="color:rgb(${EV_TYPES[e.t].color.map(c=>c*255|0)})">◆ ${EV_TYPES[e.t].label.toUpperCase()} · ${evDate(e).toUpperCase()}</span><button class="pc-x" onclick="clearProbe()">×</button></div>
    <div class="pc-t">${e.name}</div>${eventRows(e)}
@@ -595,6 +595,123 @@ window.showEventById=id=>{const e=EV_BY_ID.get(id);if(!e)return;
   S.y=e.y;S.m=e.m||S.m;S.d=Math.min(e.d||S.d,dim(S.y,S.m));update();showEvent(e,true);
   if(chatOpen){currentEvent=e;lastChatDate=ds()}}; // so the chat doesn't treat this jump as "the date changed"
 loadEvents();
+
+/* =====================================================================
+   HISTORICAL VOYAGES — src/data/voyages.js (log.md entry 28)
+   Route lines (sailed / drift / planned), cited markers, a protected-area
+   ring, and a ship marker on the voyage's days. Shown around the voyage's
+   dates with the same window as the events.
+   ===================================================================== */
+const VOY_KIND={port:{label:"Port of call",color:[.6,.88,1],size:9},waypoint:{label:"Route waypoint",color:[.6,.88,1],size:7},
+  position:{label:"Position at sea",color:[.86,.95,1],size:7},ice:{label:"Ice warning",color:[.8,.97,1],size:8},
+  collision:{label:"Iceberg collision",color:[1,.42,.33],size:12},cqd:{label:"Distress-call position",color:[1,.8,.3],size:10},
+  wreck:{label:"Wreck",color:[1,.6,.22],size:10},zone:{label:"Protected wreck site",color:[1,.6,.22],size:6},
+  planned:{label:"Planned, never reached",color:[.58,.66,.76],size:7}};
+const VOY_CERT={recorded:"Recorded in a primary or official source",reconstructed:"Researcher's reconstruction (estimate)",approximate:"Approximate location"};
+const VOY=[];let shownVoyage=null;
+const voyMat={sailed:lineMat(0xffe2a8,1.6),drift:lineMat(0xffb36b,1.3,{dash:true}),planned:lineMat(0x9fb3c8,1,{dash:true}),zone:lineMat(0xffa040,1.3)};
+voyMat.sailed.opacity=.95;voyMat.drift.opacity=.95;voyMat.planned.opacity=.55;voyMat.zone.opacity=.9;
+const voyPad=n=>String(n).padStart(2,"0");
+const voyYear=d=>d.y+(d.m-1)/12+(d.d-1)/365;
+const dms=(v,pos,neg)=>{const a=Math.abs(v),d=Math.floor(a),m=(a-d)*60;return `${d}° ${m.toFixed(1)}′ ${v>=0?pos:neg}`};
+function voyPointsShader(){return new THREE.ShaderMaterial({
+  uniforms:{uPR:{value:PR},uScale:{value:1}},
+  vertexShader:`attribute vec3 aCol;attribute float aSize;uniform float uPR,uScale;varying vec3 vCol;
+    void main(){vCol=aCol;gl_PointSize=aSize*uScale*uPR;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader:`varying vec3 vCol;
+    void main(){vec2 q=abs(gl_PointCoord-.5)*2.;float d=q.x+q.y;if(d>1.)discard;     // diamond: unlike the round event markers
+      float edge=smoothstep(1.,.78,d),core=smoothstep(.62,.45,d);
+      gl_FragColor=vec4(mix(vec3(.02,.05,.09),vCol,core),edge);}`,
+  transparent:true,depthWrite:false,depthTest:true})}
+function initVoyages(){
+  if(typeof VOYAGES==="undefined")return;
+  for(const v of VOYAGES){
+    const P=Object.fromEntries(v.points.map(p=>[p.id,p]));
+    const at=t=>t.ref?P[t.ref]:t;
+    // route lines: each track entry's `leg` is the segment arriving at it
+    const legs={sailed:[],drift:[]};
+    for(let i=1;i<v.track.length;i++){const a=at(v.track[i-1]),b=at(v.track[i]);legs[v.track[i].leg||"sailed"].push([[a.lon,a.lat],[b.lon,b.lat]])}
+    const objs=[];
+    for(const k in legs)if(legs[k].length)objs.push(makeLine(segs({type:"MultiLineString",coordinates:legs[k]},1.002),voyMat[k],6));
+    if(v.planned)objs.push(makeLine(segs({type:"LineString",coordinates:v.planned.map(t=>{const p=at(t);return [p.lon,p.lat]})},1.002),voyMat.planned,6));
+    // protected-area rings (true size: 1 km is only visible when zoomed far in)
+    for(const z of v.points.filter(p=>p.radiusKm)){const ring=[];for(let i=0;i<=48;i++){const t=i/48*Math.PI*2;
+      ring.push([z.lon+z.radiusKm/(111.32*Math.cos(z.lat*D2R))*Math.sin(t),z.lat+z.radiusKm/111.32*Math.cos(t)])}
+      objs.push(makeLine(segs({type:"LineString",coordinates:ring},1.002),voyMat.zone,6))}
+    // markers
+    const pts=v.points.map(p=>({...p,_v:vec(p.lat,p.lon),_size:VOY_KIND[p.kind]?.size||8}));
+    const g=new THREE.BufferGeometry(),pos=new Float32Array(pts.length*3),col=new Float32Array(pts.length*3),sz=new Float32Array(pts.length);
+    pts.forEach((p,i)=>{pos.set([p._v.x*1.004,p._v.y*1.004,p._v.z*1.004],i*3);col.set((VOY_KIND[p.kind]||VOY_KIND.position).color,i*3);sz[i]=p._size});
+    g.setAttribute("position",new THREE.BufferAttribute(pos,3));g.setAttribute("aCol",new THREE.BufferAttribute(col,3));g.setAttribute("aSize",new THREE.BufferAttribute(sz,1));
+    const markers=new THREE.Points(g,voyPointsShader());markers.renderOrder=7;markers.frustumCulled=false;globe.add(markers);objs.push(markers);
+    // ship marker (one point, moved to the selected day's position)
+    const sg=new THREE.BufferGeometry();sg.setAttribute("position",new THREE.BufferAttribute(new Float32Array(3),3));
+    sg.setAttribute("aCol",new THREE.BufferAttribute(new Float32Array([1,1,1]),3));sg.setAttribute("aSize",new THREE.BufferAttribute(new Float32Array([15]),1));
+    const ship=new THREE.Points(sg,voyPointsShader());ship.renderOrder=8;ship.frustumCulled=false;ship.visible=false;globe.add(ship);
+    // the whole track as a list of points, for "N nautical miles along from X"
+    const line=v.track.map(at);
+    const yrs=[voyYear(v.from),voyYear(v.to)+1/365];
+    VOY.push({v,P,pts,objs,markers,ship,line,yrs,shipAt:null});
+  }
+}
+// great-circle distance in nautical miles, and a point `nm` along the track after point `fromId`
+const voyNm=(a,b)=>2*3440.065*Math.asin(Math.sqrt(Math.sin((b.lat-a.lat)*D2R/2)**2+Math.cos(a.lat*D2R)*Math.cos(b.lat*D2R)*Math.sin((b.lon-a.lon)*D2R/2)**2));
+function voyAlong(o,fromId,nm){
+  let i=o.line.indexOf(o.P[fromId]);if(i<0)return null;
+  for(;i<o.line.length-1;i++){const a=o.line[i],b=o.line[i+1],d=voyNm(a,b);
+    if(nm<=d){const t=nm/d,A=vec(a.lat,a.lon),B=vec(b.lat,b.lon),x=A.x+(B.x-A.x)*t,y=A.y+(B.y-A.y)*t,z=A.z+(B.z-A.z)*t,r=Math.hypot(x,y,z);
+      return {lat:Math.asin(y/r)/D2R,lon:Math.atan2(x,z)/D2R}}
+    nm-=d}
+  return o.line[o.line.length-1];
+}
+const voyVisible=o=>LAYERS.voyages&&curYear()>=o.yrs[0]-evWindow()&&curYear()<=o.yrs[1]+evWindow();
+function updateVoyages(Z){
+  const key=`${S.y}-${voyPad(S.m)}-${voyPad(S.d)}`;
+  for(const o of VOY){
+    const vis=voyVisible(o);for(const ob of o.objs)ob.visible=vis;
+    o.markers.material.uniforms.uScale.value=Math.min(1.6,1+Math.log2(Z)*.12);o.ship.material.uniforms.uScale.value=o.markers.material.uniforms.uScale.value;
+    const day=o.v.days.find(d=>d.date===key);
+    if(vis&&day){
+      if(!o.shipAt||o.shipAt.date!==key){const p=day.ref?o.P[day.ref]:voyAlong(o,day.along.from,day.along.nm);
+        o.shipAt={date:key,lat:p.lat,lon:p.lon,label:day.label,_v:vec(p.lat,p.lon)};
+        o.ship.geometry.attributes.position.array.set([o.shipAt._v.x*1.006,o.shipAt._v.y*1.006,o.shipAt._v.z*1.006]);o.ship.geometry.attributes.position.needsUpdate=true}
+      o.ship.visible=true;
+    }else{o.ship.visible=false;o.shipAt=null}
+  }
+  voyMat.drift.dashSize=voyMat.planned.dashSize=5/Rcss;voyMat.drift.gapSize=voyMat.planned.gapSize=4/Rcss;
+}
+/** the voyage marker (or ship) nearest a CSS-pixel point, or null */
+function voyageAtScreen(x,y){
+  if(!LAYERS.voyages)return null;let best=null,bd=1e9;
+  const sc=Math.min(1.6,1+Math.log2(view.z)*.12),test=(v3,size,hit)=>{const q=rot(v3);if(q.z<0.05)return;
+    const d=Math.hypot(innerWidth/2+q.x*Rcss-x,innerHeight/2-q.y*Rcss-y),rad=size*sc/2+5;if(d<rad&&d-rad<bd){bd=d-rad;best=hit}};
+  for(const o of VOY){if(!voyVisible(o))continue;
+    if(o.ship.visible&&o.shipAt)test(o.shipAt._v,15,{o,ship:true});
+    for(const p of o.pts)test(p._v,p._size,{o,p})}
+  return best;
+}
+function voyageTip(h){return h.ship?`<b>${h.o.v.ship}</b><br>${h.o.shipAt.label}`:`<b>${h.p.name}</b><br>${VOY_KIND[h.p.kind]?.label||""} · ${h.p.when}`}
+function showVoyagePoint(h){
+  shownVoyage=h;shownEvent=null;const o=h.o,v=o.v;
+  const p=h.ship?{name:v.ship,lat:o.shipAt.lat,lon:o.shipAt.lon,when:o.shipAt.label,certainty:"reconstructed",
+    note:"Ship's position for the selected day, placed from the recorded and reconstructed positions along the track.",src:["halpernTrack","senate"],kind:"position"}:h.p;
+  probe={lon:p.lon,lat:p.lat,v:vec(p.lat,p.lon)};
+  const r=(k,val)=>val?`<div class="pc-r"><span class="mono">${k}</span><b>${val}</b></div>`:"";
+  $("probeCard").innerHTML=`<div class="pc-h mono"><span style="color:rgb(${(VOY_KIND[p.kind]||VOY_KIND.position).color.map(c=>c*255|0)})">◇ ${h.ship?"SHIP":(VOY_KIND[p.kind]?.label||"").toUpperCase()} · ${v.ship.toUpperCase()}</span><button class="pc-x" onclick="clearProbe()">×</button></div>
+   <div class="pc-t">${p.name}</div>${r("WHEN",p.when)}${r("POSITION",`${dms(p.lat,"N","S")}, ${dms(p.lon,"E","W")}`)}
+   <div class="pc-r"><span class="mono">CERTAINTY</span><b class="cert cert-${p.certainty}">${VOY_CERT[p.certainty]||p.certainty}</b></div>
+   <div class="pc-note">${p.note||""}</div>
+   <div class="pc-src mono">SOURCES</div>${(p.src||[]).map(k=>v.sources[k]?`<a class="pc-srcl" href="${v.sources[k].url}" target="_blank" rel="noopener">${v.sources[k].title} ↗</a>`:"").join("")}`;
+  $("probe").style.display="block";
+  showLocationInfo(p.lat,p.lon);
+  $("locHeroTitle").innerHTML=`${p.name}<br><span>${v.name}</span>`;
+  $("locHeroDesc").textContent=v.summary;
+}
+window.showVoyageById=(id,pointId="collision")=>{const o=VOY.find(x=>x.v.id===id);if(!o)return;
+  const d=o.v.days.find(x=>x.date==="1912-04-14")?{y:1912,m:4,d:14}:o.v.from;
+  if(d.y<yearMin||d.y>yearMax){const era=ERAS.find(x=>d.y>=x.ymin&&d.y<=x.ymax)||ERAS[ERAS.length-1];yearMin=era.ymin;yearMax=era.ymax;rebuildHist(yearMin,yearMax);rebuildTicks(yearMin,yearMax)}
+  S.y=d.y;S.m=d.m;S.d=d.d;update();const p=o.P[pointId];if(p){showVoyagePoint({o,p:{...p,_v:vec(p.lat,p.lon)}});flyTo(p.lat,p.lon,2.5)}};
+initVoyages();
 
 /* ---------- narrow screens: expose the timeline panel's height to CSS as --timeH ---------- */
 const timeH=()=>innerWidth<=900?document.querySelector(".time").offsetHeight+12:0; // full-width at the bottom there
@@ -634,8 +751,8 @@ canvas.addEventListener("pointerup",e=>{
   if(downAt&&!pinch&&Math.hypot(e.clientX-downAt.x,e.clientY-downAt.y)<downAt.tol&&performance.now()-downAt.t<400){
     view.vlon=view.vlat=0;
     const ll=invert(e.clientX*QUALITY,e.clientY*QUALITY);
-    const ev=eventAtScreen(e.clientX,e.clientY);
-    if(ev)showEvent(ev);else if(ll){setProbe(ll[0],ll[1])}else{clearProbe();hideLocationInfo()}
+    const vp=voyageAtScreen(e.clientX,e.clientY),ev=vp?null:eventAtScreen(e.clientX,e.clientY);
+    if(vp)showVoyagePoint(vp);else if(ev)showEvent(ev);else if(ll){setProbe(ll[0],ll[1])}else{clearProbe();hideLocationInfo()}
   }
   pointerEnd(e)});
 canvas.addEventListener("pointercancel",pointerEnd);
@@ -650,7 +767,8 @@ canvas.addEventListener("pointermove",e=>{
   if(drag)return;
   const now=performance.now();if(now-lastHoverCheck<70)return;lastHoverCheck=now;
   // event markers take priority over country/state names in the tooltip
-  const he=eventAtScreen(e.clientX,e.clientY);canvas.style.cursor=he?"pointer":"";
+  const hv=voyageAtScreen(e.clientX,e.clientY),he=hv?null:eventAtScreen(e.clientX,e.clientY);canvas.style.cursor=hv||he?"pointer":"";
+  if(hv){geoTip.innerHTML=voyageTip(hv);geoTip.classList.add("show");tipIsEvent=true;return}
   if(he){geoTip.innerHTML=`<b>${he.name}</b><br>${evDate(he)}`;geoTip.classList.add("show");tipIsEvent=true;return}
   if(tipIsEvent){tipIsEvent=false;geoTip.classList.remove("show");hoverCountry=hoverState=undefined}
   if(!LAYERS.borders)return;
@@ -685,7 +803,7 @@ addEventListener("resize",resize);
 
 /* ---------- layer bar ---------- */
 document.querySelectorAll("[data-layer]").forEach(b=>{b.classList.toggle("on",LAYERS[b.dataset.layer]);
-  b.onclick=()=>{const k=b.dataset.layer;LAYERS[k]=!LAYERS[k];b.classList.toggle("on",LAYERS[k]);if(k==="wind"){wclear();P.n=0}needsRedraw=true}});
+  b.onclick=()=>{const k=b.dataset.layer;LAYERS[k]=!LAYERS[k];b.classList.toggle("on",LAYERS[k]);if(k==="wind"){wclear();P.n=0}if(k==="voyages"&&!LAYERS.voyages&&shownVoyage)clearProbe();if(k==="voyages")update();needsRedraw=true}});
 $("zIn").onclick=()=>zoomBy(1.6);$("zOut").onclick=()=>zoomBy(1/1.6);
 $("zReset").onclick=()=>{view.tz=1;flyTo(12,18);clearProbe()};
 addEventListener("keydown",e=>{if(e.target.tagName==="INPUT"&&e.target.type!=="range")return;if(e.key==="+"||e.key==="=")zoomBy(1.4);if(e.key==="-")zoomBy(1/1.4)});
@@ -729,7 +847,7 @@ function renderGlobe(t){
   // hover outlines
   syncHoverLines();
   show(hoverStateLine,LAYERS.borders&&Z>2);show(hoverCountryLine,LAYERS.borders);
-  updateEventUniforms(Z);
+  updateEventUniforms(Z);updateVoyages(Z);
   renderer.render(scene,camera);
 }
 
@@ -759,7 +877,11 @@ function frame(now){
   // overlays that sit on top of the canvas
   if(probe){const q=rot(probe.v),x=innerWidth/2+q.x*Rcss,y=innerHeight/2-q.y*Rcss;
     const pe=$("probe");pe.style.transform=`translate(${x}px,${y}px)`;pe.style.opacity=q.z>0.05?1:0;
-    pe.classList.toggle("flipx",x>innerWidth-250);pe.classList.toggle("flipy",y>innerHeight-timeH()-260)}
+    pe.classList.toggle("flipx",x>innerWidth-250);pe.classList.toggle("flipy",y>innerHeight-timeH()-260);
+    // keep the whole card on screen (tall voyage cards, phones): nudge it back inside the free area
+    const pc=$("probeCard"),w=pc.offsetWidth,h=pc.offsetHeight,top=document.querySelector("nav").offsetHeight+8,bot=innerHeight-timeH()-8;
+    const L=pe.classList.contains("flipx")?x-18-w:x+18,T=pe.classList.contains("flipy")?y-18-h:y+18;
+    pc.style.translate=`${Math.round(clamp(L,8,Math.max(8,innerWidth-8-w))-L)}px ${Math.round(clamp(T,top,Math.max(top,bot-h))-T)}px`}
   $("zLbl").textContent=view.z<10?view.z.toFixed(1)+"×":Math.round(view.z)+"×";
   $("coords").innerHTML=`CAM&nbsp;&nbsp;LAT ${view.lat.toFixed(2)}°&nbsp;&nbsp;LON ${(((view.lon+540)%360)-180).toFixed(2)}°&nbsp;&nbsp;ZOOM ${view.z.toFixed(1)}×<br>DRAG TO ROTATE · SCROLL / DOUBLE-CLICK TO ZOOM · CLICK TO PROBE`;
 }
@@ -839,8 +961,9 @@ function updateRealStats(){
     const Y=curYear(),w=evWindow(),near=searchEvents({from:Y-w,to:Y+w,exact:true,limit:1e6});
     $("stNear").textContent=fmt(near.length);$("stNearSub").textContent=`±${w<10?w.toFixed(0):Math.round(w)} yrs`;
     $("stEra").textContent=fmt(searchEvents({from:yearMin,to:yearMax,limit:1e6}).length);
-    $("nearList").innerHTML=near.slice(0,5).map(e=>`<div class="region" data-id="${e.id}"><div class="r"><b style="background:rgb(${EV_TYPES[e.t].color.map(c=>c*255|0)})"></b>${e.name.replace(/ · .*/,"")}<span class="mono">${e.y<0?yearStr(e.y):e.y}</span></div><div class="rsub">${e.place||e.country||""}${evDeaths(e)?` · ${evDeaths(e)} deaths`:""}</div></div>`).join("")||'<div class="rsub" style="padding:6px 2px">No significant NOAA events within this window.</div>';
-    $("nearList").querySelectorAll(".region").forEach(r=>r.onclick=()=>showEventById(r.dataset.id));
+    const vRows=VOY.filter(voyVisible).map(o=>`<div class="region" data-voyage="${o.v.id}"><div class="r"><b style="background:#ffe2a8;border-radius:2px;transform:rotate(45deg)"></b>${o.v.name}<span class="mono">${o.v.from.y}</span></div><div class="rsub">${o.v.summary.split(".")[0]}</div></div>`).join("");
+    $("nearList").innerHTML=vRows+near.slice(0,vRows?4:5).map(e=>`<div class="region" data-id="${e.id}"><div class="r"><b style="background:rgb(${EV_TYPES[e.t].color.map(c=>c*255|0)})"></b>${e.name.replace(/ · .*/,"")}<span class="mono">${e.y<0?yearStr(e.y):e.y}</span></div><div class="rsub">${e.place||e.country||""}${evDeaths(e)?` · ${evDeaths(e)} deaths`:""}</div></div>`).join("")||'<div class="rsub" style="padding:6px 2px">No significant NOAA events within this window.</div>';
+    $("nearList").querySelectorAll(".region").forEach(r=>r.onclick=()=>r.dataset.voyage?showVoyageById(r.dataset.voyage):showEventById(r.dataset.id));
   }
   // strongest 10 m wind anywhere in the loaded NOAA field (so "—" when there's no real wind for the date)
   if(WIND.u){let best=0,bi=0;const U=WIND.u.values,V=WIND.v.values;for(let i=0;i<U.length;i++){const s=U[i]*U[i]+V[i]*V[i];if(s>best){best=s;bi=i}}
@@ -863,7 +986,7 @@ function update(){
   $("sYears").textContent=`${yearStr(yearMin)}–${yearStr(yearMax)}`;
   updateRealStats();
   scheduleWind();
-  if(shownEvent)showEvent(shownEvent);else if(probe)showLocationInfo(probe.lat,probe.lon);
+  if(shownEvent)showEvent(shownEvent);else if(shownVoyage)showVoyagePoint(shownVoyage.ship&&!shownVoyage.o.shipAt?{o:shownVoyage.o,p:{...shownVoyage.o.P.sinking}}:shownVoyage);else if(probe)showLocationInfo(probe.lat,probe.lon);
   onDateChange();
 }
 yearEl.oninput=()=>{S.y=+yearEl.value;update()};
