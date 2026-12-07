@@ -897,3 +897,56 @@ GlobeProject is a website with an interactive globe that lets you view major eve
 - **Population shows the 2019 figure at every date, clearly labelled, rather than nothing,** because it's still useful context. Real historical population (e.g. HYDE / Our World in Data) is a separate dataset to add later.
 - **"Strongest wind" is global, not per-view.** It's simple and always real, and it points at whichever storm is strongest right now.
 
+## 28. The Titanic's voyage on the globe, every position sourced (2026-12-06) — Trenten
+
+**What I asked for**
+Add the Titanic's voyage to the map: the route, where it hit the iceberg, and where the wreck lies now. Find good sources first, and make one more effort to find location data before building.
+
+**What changed**
+- **New `src/data/voyages.js`:** the voyage as data, in a format other voyages can reuse.
+  - **Route:** Southampton → Cherbourg → Queenstown (Cobh) → the Atlantic, with the noon positions for 12 and 14 April, "the corner" and the 5:50 pm turn, the 7:30 pm star fix, the collision, where she stopped, and the drift to where she sank.
+  - **Unfinished route:** a dashed line from the collision past the Nantucket lightship to Ambrose and Pier 59, New York.
+  - **Ice:** the ice warnings from Baltic, Californian and Amerika.
+  - **CQD:** the distress position Boxhall worked out, 13 nmi from where the wreck was actually found.
+  - **Wreck:** the boiler field (where she sank), the stern section, the probable bow position, and the 1 km protection zone from the UK–US wreck agreement (UK SI 2003/2496).
+  - **Certainty:** every point is labelled recorded, reconstructed or approximate, with links to its sources.
+  - **Sources:**
+    - the British and US inquiry reports and testimony (titanicinquiry.org);
+    - Sam Halpern's reconstructions of the track and collision point (titanicology.com, glts.org);
+    - Ballard's survey and the legislation.gov.uk order for the wreck;
+    - NOAA, Wikipedia and Wikidata for cross-checks.
+- **`src/js/app.js`, new VOYAGES section:**
+  - draws the sailed line (solid), the drift and the planned route (dashed), the protection-zone ring, diamond markers and a ship marker;
+  - the ship marker shows where she was on each date from 10 to 15 April;
+  - clicking or hovering a marker opens a card with the time, position, certainty badge, notes and source links;
+  - the "Near this date" list shows the voyage first in years around 1912, and clicking it jumps to 14 April 1912 at the collision.
+- **`index.html`:** a ◇ VOYAGES layer button, the script tag, and the voyage source in the era note.
+- **`src/css/style.css`:** styles for the voyage card (note, source links, certainty colours) and scrolling for tall cards.
+- **`CLAUDE.md`:** the voyages.js format, the rule that every position needs a source and an honest certainty, and the voyage code.
+
+**What I checked**
+- **Distances worked out from the coordinates match the records:**
+  - noon 12 April → noon 14 April = 1,065 nmi, which matches the 519 + 546 nmi day's runs;
+  - noon 14 April → collision = 258 nmi, which works out to about 21.9 knots after the turn;
+  - Queenstown → noon 12 April = 488 nmi (Halpern 484, Senate report 464);
+  - CQD → wreck = 13.1 nmi;
+  - bow → stern = 658 m.
+  These are consistent with the published figures (wreck about 13 nmi from the CQD, sections about 600 m apart).
+- **Claude's built-in browser on the local server, desktop 1440×900:**
+  - In 1912 the route draws and the planned leg is dashed; the voyage row tops "Near this date", and clicking it opens the collision card with its source links.
+  - At 40× zoom the CQD, ice and wreck markers all show, and the wreck markers open their cards.
+  - **Ship marker:** off Cherbourg on 10 April, off Queenstown on 11 April, the reconstructed noon positions on 12 and 14 April, and an estimate on 13 April labelled as one; "sank at 2:20 a.m." on 15 April; no ship on 9 or 16 April.
+  - VOYAGES off hides the lines, the card and the list row; turning it back on brings them back.
+  - The voyage isn't listed in 2026.
+- **Phone 375×812:** no sideways overflow, and the card fits between the banner and the timeline.
+- No console errors on a fresh load.
+- **Not checked:** other browsers, the deployed site.
+- **Fixed during testing:**
+  - The voyage card was replaced by a plain location card a moment after opening, because the wind finished loading and redrew the probe. The wind redraw now leaves voyage cards alone.
+  - On phones the card hung off the left and top edges of the screen; the card is now nudged back on screen (this also helps event cards near the edges).
+  - Turning VOYAGES off didn't remove the list row or close an open voyage card; it does now.
+
+**Decisions**
+- **Show the disagreements instead of hiding them.** The CQD position, the inquiries' collision position and the wreck don't agree. Each is shown, labelled and sourced, and the notes say which is which.
+- **The certainty labels are part of the "no sample data" rule.** A reconstructed or approximate point is labelled on its card, never shown as if it were recorded.
+- **Encyclopedia Titanica wasn't used:** the site refused automated access. Every source used is linked from the cards.
