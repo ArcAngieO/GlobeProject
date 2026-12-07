@@ -1,0 +1,175 @@
+// flights.html: live aircraft positions from adsb.fi's free public ADS-B feed (proxied through
+// api/flights.js, since adsb.fi itself sends no CORS headers for a browser to call it directly).
+//
+// Efficiency, by design (log.md): one point+radius query (adsb.fi has no global/bounding-box
+// endpoint for public use), refetched only when the view has settled after moving more than a few
+// degrees or every POLL_MS regardless, paused while the tab isn't visible, and the server side
+// (api/flights.js) caches identical nearby queries for a few seconds so this never gets close to
+// adsb.fi's 1 request/second limit even with several people using the page at once.
+import {createGlobe, D2R} from "../globe-core.js";
+import {createEarthBody} from "../earth-body.js";
+import {fetchFlights} from "./api.js";
+
+const $ = id => document.getElementById(id);
+const fmt = n => n.toLocaleString("en-US");
+// aircraft fields come from broadcast ADS-B data via our proxy -- untrusted, same as any external
+// text inserted as HTML elsewhere in the project (see app.js's renderReply()/esc())
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+
+/* ---------- stars (same look as the Explore page) ---------- */
+function drawStars() {
+  const c = $("stars"), x = c.getContext("2d");
+  c.width = innerWidth * devicePixelRatio; c.height = innerHeight * devicePixelRatio;
+  for (let i = 0; i < 500; i++) {
+    const r = Math.random();
+    x.fillStyle = `rgba(${r < .3 ? "170,200,255" : "230,240,255"},${.15 + Math.pow(Math.random(), 3) * .7})`;
+    x.beginPath(); x.arc(Math.random() * c.width, Math.random() * c.height, (Math.random() < .95 ? .6 : 1.3) * devicePixelRatio, 0, 7); x.fill();
+  }
+}
+drawStars(); addEventListener("resize", drawStars);
+
+/* ---------- globe (central Europe: busy airspace, a good first view) ---------- */
+const G = createGlobe($("globe"), {lon: 8, lat: 48, zmax: 20});
+// same "hologram" look as the Explore page (dotted land, body shader, atmosphere, graticule,
+// coastlines/borders) -- factored out of app.js into earth-body.js so this page gets the real
+// look instead of a plain lit sphere, without pulling in Explore's events/voyages/wind/timeline.
+createEarthBody(G);
+
+$("zIn").onclick = () => G.zoomBy(1.4, innerWidth / 2, innerHeight / 2);
+$("zOut").onclick = () => G.zoomBy(1 / 1.4, innerWidth / 2, innerHeight / 2);
+$("zReset").onclick = () => { G.view.tz = 1; G.flyTo(48, 8); };
+G.onFrame(() => { $("zLbl").textContent = G.view.z.toFixed(1) + "×"; });
+G.onFrame(() => {
+  const lon = ((G.view.lon + 180) % 360 + 360) % 360 - 180;
+  $("coords").innerHTML = `CAM LAT ${G.view.lat.toFixed(0)}° LON ${lon.toFixed(0)}°<br>DRAG TO ROTATE · SCROLL TO ZOOM · CLICK A PLANE`;
+});
+
+/* ---------- live aircraft: fetch + draw ---------- */
+const RADIUS_NM = 200;
+const POLL_MS = 20000;   // refetch at least this often while the tab is visible
+const MOVE_DEG = 5;      // re-center the query once the view has drifted this far
+const canvas = $("planes"), ctx = canvas.getContext("2d");
+function resizePlanes() {
+  canvas.width = innerWidth * devicePixelRatio; canvas.height = innerHeight * devicePixelRatio;
+  ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+}
+resizePlanes(); addEventListener("resize", resizePlanes);
+
+let aircraft = [], fetchedAt = 0, loading = false, selected = null;
+
+async function refresh() {
+  if (loading || document.hidden) return;
+  loading = true;
+  try {
+    const {t, list} = await fetchFlights(G.view.lat, G.view.lon, RADIUS_NM);
+    aircraft = list; fetchedAt = t;
+    if (selected) { selected = aircraft.find(a => a.hex === selected.hex) || null; renderCard(); }
+    updateStats();
+  } catch (e) {
+    console.warn("flights:", e);
+    $("stAge").textContent = "—"; $("stAge").title = e.message || "";
+  } finally {
+    loading = false;
+  }
+}
+let refreshTimer = null;
+const scheduleRefresh = delay => { clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, delay); };
+
+// gentle auto-spin at overview zoom when idle, like Explore's own globe -- paused while dragging/
+// zooming/flying (G.interacting()) or while a plane's card is open, so it doesn't drift away mid-read
+const SPIN_DEG_S = 1.2;
+G.onFrame(dt => { if (!G.interacting() && !selected && G.view.z < 1.3) G.view.lon += dt * SPIN_DEG_S; });
+
+// refetch when the view has moved since the last query -- checked only right as a drag/zoom/fly
+// *ends* (the falling edge of interacting()), not continuously, so the auto-spin above never triggers
+// a refetch on its own: only an actual user-driven move does, keeping the data-efficiency guarantee.
+let lastQueried = {lat: G.view.lat, lon: G.view.lon}, wasInteracting = false;
+G.onFrame(() => {
+  const now = G.interacting();
+  if (wasInteracting && !now) {
+    const d = Math.hypot(G.view.lat - lastQueried.lat, ((G.view.lon - lastQueried.lon + 540) % 360) - 180);
+    if (d > MOVE_DEG) { lastQueried = {lat: G.view.lat, lon: G.view.lon}; scheduleRefresh(700); }
+  }
+  wasInteracting = now;
+});
+setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+
+function updateStats() {
+  $("stCount").textContent = fmt(aircraft.length);
+  $("stCountSub").textContent = `within ${RADIUS_NM} nmi`;
+  if (aircraft.length) {
+    const fastest = aircraft.reduce((b, a) => (a.spd || 0) > (b.spd || 0) ? a : b);
+    const altOf = a => a.alt === "ground" ? -1 : (a.alt ?? -1);
+    const highest = aircraft.reduce((b, a) => altOf(a) > altOf(b) ? a : b);
+    $("stFast").textContent = fastest.spd != null ? Math.round(fastest.spd * 1.852) : "—";
+    $("stFastSub").textContent = "km/h" + (fastest.call ? ` · ${fastest.call.trim()}` : "");
+    $("stHigh").textContent = altOf(highest) > 0 ? fmt(highest.alt) : "—";
+    $("stHighSub").textContent = "ft" + (highest.call ? ` · ${highest.call.trim()}` : "");
+  } else {
+    $("stFast").textContent = "—"; $("stFastSub").textContent = "";
+    $("stHigh").textContent = "—"; $("stHighSub").textContent = "";
+  }
+}
+setInterval(() => {
+  if (!fetchedAt) { $("stAge").textContent = "—"; return; }
+  const s = Math.round((Date.now() - fetchedAt) / 1000);
+  $("stAge").textContent = s < 2 ? "just now" : `${s}s ago`;
+}, 1000);
+
+/* ---------- draw markers: small triangles, rotated to heading ---------- */
+G.onFrame(() => {
+  ctx.clearRect(0, 0, innerWidth, innerHeight);
+  for (const a of aircraft) {
+    const p = G.project(a.lon, a.lat);
+    a._sx = p.x; a._sy = p.y; a._vis = p.z > 0.05;
+    if (!a._vis) continue;
+    const sel = selected && selected.hex === a.hex;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    if (a.hdg != null) ctx.rotate(a.hdg * D2R);
+    ctx.fillStyle = sel ? "#ffffff" : "rgba(95,216,255,.85)";
+    ctx.beginPath();
+    ctx.moveTo(0, -5); ctx.lineTo(3.2, 4); ctx.lineTo(0, 2); ctx.lineTo(-3.2, 4);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+    if (sel) {
+      ctx.strokeStyle = "rgba(255,255,255,.8)"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 9, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+});
+
+/* ---------- click a plane: probe card (same markup/classes as the Explore/Weather pages) ---------- */
+function renderCard() {
+  if (!selected) { $("probe").style.display = "none"; return; }
+  const a = selected;
+  const altTxt = a.alt === "ground" ? "On ground" : (a.alt != null ? `${fmt(a.alt)} ft` : "—");
+  const spdTxt = a.spd != null ? `${Math.round(a.spd * 1.852)} km/h` : "—";
+  const hdgTxt = a.hdg != null ? `${Math.round(a.hdg)}°` : "—";
+  $("probeCard").innerHTML = `<div class="pc-h"><span>${esc((a.call || "").trim() || a.reg || a.hex.toUpperCase())}</span><button class="pc-x" id="pcX">×</button></div>
+    <div class="pc-t">${esc(a.desc || a.type || "Aircraft")}${a.reg ? ` · ${esc(a.reg)}` : ""}</div>
+    <div class="pc-r"><span class="mono">ALTITUDE</span><b>${altTxt}</b></div>
+    <div class="pc-r"><span class="mono">SPEED</span><b>${spdTxt}</b></div>
+    <div class="pc-r"><span class="mono">HEADING</span><b>${hdgTxt}</b></div>
+    <div class="pc-f">ICAO24 ${esc(a.hex.toUpperCase())} · <a href="https://globe.adsb.fi/?icao=${encodeURIComponent(a.hex)}" target="_blank" rel="noopener">adsb.fi ↗</a></div>`;
+  $("pcX").onclick = () => { selected = null; $("probe").style.display = "none"; };
+  $("probe").style.display = "block";
+}
+G.onClick((ll, e) => {
+  let best = null, bestD2 = 16 * 16; // 16px pick radius
+  for (const a of aircraft) {
+    if (!a._vis) continue;
+    const dx = a._sx - e.clientX, dy = a._sy - e.clientY, d2 = dx * dx + dy * dy;
+    if (d2 < bestD2) { bestD2 = d2; best = a; }
+  }
+  selected = best; renderCard();
+});
+G.onFrame(() => {
+  if (!selected) return;
+  const p = G.project(selected.lon, selected.lat), el = $("probe");
+  el.style.transform = `translate(${p.x}px,${p.y}px)`;
+  el.style.opacity = p.z > 0.05 ? 1 : 0;
+});
+
+refresh();

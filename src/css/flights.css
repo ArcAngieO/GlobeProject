@@ -1,0 +1,13 @@
+/* flights.html — everything shared with the Explore look (nav, .left, .stats, .probe/.pcard, .coords)
+   comes from style.css, loaded first. This file only adds what's unique to this page: the overlay
+   canvas the plane markers are drawn on, and the data-credit line (the Weather page's own .credit,
+   not otherwise in style.css). */
+#planes{position:fixed;inset:0;pointer-events:none;z-index:3}
+/* style.css's .logo rule was written for index.html's <div class="logo"> (no link styling to reset).
+   flights.html uses <a class="logo"> instead (so it can link back to index.html), same as weather.html --
+   without this reset it picks up the browser's default link/visited colour and underline. */
+.logo{color:inherit;text-decoration:none}
+.credit{position:fixed;right:20px;bottom:24px;font-size:9.5px;color:#4f7d92;z-index:4;text-align:right;max-width:40vw}
+.credit a{color:inherit}
+.credit a:hover{color:var(--c2)}
+@media (max-width:900px){.credit{display:none}}
