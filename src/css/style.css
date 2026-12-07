@@ -227,3 +227,58 @@ input[type=range]:hover::-webkit-slider-thumb{box-shadow:0 0 16px var(--c),0 0 0
 .evi:hover{border-color:rgba(95,216,255,.5);background:rgba(95,216,255,.06)}
 .evi small{display:block;font-size:10px;color:#86aebd;margin-top:2px}
 .lb.nodata{opacity:.45;text-decoration:line-through} /* WIND with no real data for the selected date */
+
+/* ===== phones & narrow screens (log.md entry 23) =====
+   Below 900px the left panel, side panel and era strip used to vanish, which also took away the only
+   way to open the chat and to reach the Weather page. Instead: keep the real nav links, keep the
+   chat button as a floating pill, stack the era strip above a slimmer timeline (--timeH is the
+   timeline's height, set by app.js), and let the layer bar scroll sideways on phones. */
+.probe.flipx .pcard{left:auto;right:18px}
+.probe.flipy .pcard{top:auto;bottom:18px}
+@media (max-width:900px){
+ .links{display:flex;gap:18px;margin-left:28px}
+ .links a:not(.on):not([href]){display:none} /* placeholder links that don't go anywhere yet */
+ .left{display:block;left:auto;right:12px;top:140px;width:auto;pointer-events:none} /* under the layer bar, clear of the globe */
+ .left>*:not(#openChat){display:none!important} /* !important: showLocationInfo() sets inline display on these */
+ .left .aibtn{pointer-events:auto;margin:0;width:auto;padding:10px 14px;gap:10px}
+ .left .aibtn small,.left .aibtn .arr{display:none}
+ .left .aibtn b{font-size:12px}
+ .eras{display:flex;left:12px;right:12px;bottom:calc(var(--timeH,200px) + 12px)}
+ .erasWrap{max-width:none;border-radius:8px 8px 0 0}
+ .chat{top:76px;bottom:12px;height:auto;z-index:12}
+}
+@media (max-width:700px){
+ nav{height:56px;padding:0 12px}
+ .logo{font-size:16px;letter-spacing:.24em}
+ .links{margin-left:14px;gap:14px}
+ .navr .btn{display:none}
+ .layers{top:64px;left:8px;right:8px;transform:none;overflow-x:auto;justify-content:flex-start;scrollbar-width:none}
+ .layers::-webkit-scrollbar{display:none}
+ .layers>*{flex:none}
+ .time{left:8px;right:8px;bottom:8px;padding:10px 14px 12px}
+ .date{font-size:21px;margin:4px 0 2px}
+ .date small{font-size:11px}
+ .hist,.sub .ticks{display:none}
+ .sl{margin-top:4px}
+ .sub{gap:14px}
+ .eras{left:8px;right:8px;bottom:calc(var(--timeH,180px) + 8px)}
+ .chat{left:8px;right:8px;top:64px;bottom:8px}
+ .pcard{width:200px}
+ .left{right:8px;top:118px}
+}
+
+/* phones in landscape / short windows: compact timeline on the right, era strip beside it, chat pill bottom-left */
+@media (max-height:520px){
+ nav{height:48px;padding:0 12px}
+ .navr .btn{display:none}
+ .layers{top:54px;left:auto;right:8px;transform:none;padding:4px}
+ .time{left:auto;right:8px;bottom:8px;width:340px;padding:8px 12px}
+ .date{font-size:18px;margin:2px 0}
+ .date small{font-size:11px}
+ .hist,.ticks{display:none}
+ .sl{margin-top:2px}
+ .eras{left:8px;right:356px;bottom:0}
+ .left{top:auto;bottom:12px;left:12px;right:auto}
+ .chat{top:54px;bottom:8px;left:8px;right:auto;width:min(420px,62vw)}
+ .left .aibtn{padding:8px 12px}
+}

@@ -151,7 +151,7 @@ function layout(){
   windCv.width=W;windCv.height=H;windCv.style.width=innerWidth+"px";windCv.style.height=innerHeight+"px";
   renderer.setPixelRatio(PR);renderer.setSize(innerWidth,innerHeight);
   for(const m of lineMats)m.resolution.set(innerWidth,innerHeight);
-  baseR=radiusFor(5.3);cx=W/2;cy=H/2;
+  baseR=Math.min(radiusFor(5.3),innerWidth*0.46);cx=W/2;cy=H/2; // width cap: phones in portrait
   updateScale();wclear();
 }
 function updateScale(){
@@ -662,23 +662,47 @@ window.showEventById=id=>{const e=EV_BY_ID.get(id);if(!e)return;
   if(chatOpen){currentEvent=e;lastChatDate=ds()}}; // so the chat doesn't treat this jump as "the date changed"
 loadEvents();
 
+/* ---------- narrow screens: expose the timeline panel's height to CSS as --timeH ---------- */
+const timeH=()=>innerWidth<=900?document.querySelector(".time").offsetHeight+12:0; // full-width at the bottom there
+new ResizeObserver(()=>document.documentElement.style.setProperty("--timeH",document.querySelector(".time").offsetHeight+"px")).observe(document.querySelector(".time"));
+
 /* ---------- interaction ---------- */
 let drag=null,lastMove=0,downAt=null;
-const interacting=()=>drag||view.tLon!=null||Math.abs(view.tz-view.z)>0.002||Math.abs(view.vlon)+Math.abs(view.vlat)>0.01;
-canvas.addEventListener("pointerdown",e=>{drag={x:e.clientX,y:e.clientY};downAt={x:e.clientX,y:e.clientY,t:performance.now()};canvas.classList.add("drag");canvas.setPointerCapture(e.pointerId);view.tLon=view.tLat=null;view.vlon=view.vlat=0});
-canvas.addEventListener("pointermove",e=>{if(!drag)return;
+// touch: one finger drags, two fingers pinch-zoom (log.md entry 23). ptrs = every pointer currently down.
+const ptrs=new Map();let pinch=null;
+const pinchInfo=()=>{const [p,q]=[...ptrs.values()];return {d:Math.hypot(p.x-q.x,p.y-q.y),x:(p.x+q.x)/2,y:(p.y+q.y)/2}};
+const interacting=()=>drag||pinch||view.tLon!=null||Math.abs(view.tz-view.z)>0.002||Math.abs(view.vlon)+Math.abs(view.vlat)>0.01;
+canvas.addEventListener("pointerdown",e=>{
+  ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});try{canvas.setPointerCapture(e.pointerId)}catch{} // capture can fail for a pointer the browser already released
+  view.tLon=view.tLat=null;view.vlon=view.vlat=0;
+  if(ptrs.size===2){pinch=pinchInfo();drag=null;downAt=null;return} // second finger: switch from drag to pinch
+  if(ptrs.size>2)return;
+  drag={x:e.clientX,y:e.clientY};downAt={x:e.clientX,y:e.clientY,t:performance.now(),tol:e.pointerType==="touch"?10:4};canvas.classList.add("drag");
+});
+canvas.addEventListener("pointermove",e=>{
+  if(ptrs.has(e.pointerId))ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pinch&&ptrs.size===2){const p=pinchInfo();if(pinch.d>10&&p.d>10)zoomBy(p.d/pinch.d,p.x,p.y);pinch=p;wclear();return}
+  if(!drag)return;
   const k=1/Rcss/D2R*0.9; // degrees per pixel, scales with zoom
   const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag={x:e.clientX,y:e.clientY};
   view.lon-=dx*k;view.lat=clamp(view.lat+dy*k,-85,85);view.vlon=-dx*k;view.vlat=dy*k;lastMove=performance.now();if(dx||dy)wclear()});
+function pointerEnd(e){
+  ptrs.delete(e.pointerId);
+  if(pinch){if(ptrs.size<2)pinch=null;
+    // one finger left after a pinch: carry on dragging from where it is, without a jump or a tap
+    if(ptrs.size===1){const p=[...ptrs.values()][0];drag={x:p.x,y:p.y}}else{drag=null;canvas.classList.remove("drag")}
+    return}
+  drag=null;downAt=null;canvas.classList.remove("drag");
+}
 canvas.addEventListener("pointerup",e=>{
-  if(downAt&&Math.hypot(e.clientX-downAt.x,e.clientY-downAt.y)<4&&performance.now()-downAt.t<400){
+  if(downAt&&!pinch&&Math.hypot(e.clientX-downAt.x,e.clientY-downAt.y)<downAt.tol&&performance.now()-downAt.t<400){
     view.vlon=view.vlat=0;
     const ll=invert(e.clientX*QUALITY,e.clientY*QUALITY);
     const ev=eventAtScreen(e.clientX,e.clientY);
     if(ev)showEvent(ev);else if(ll){setProbe(ll[0],ll[1])}else{clearProbe();selectCity(null,false)}
   }
-  drag=null;downAt=null;canvas.classList.remove("drag")});
-canvas.addEventListener("pointercancel",()=>{drag=null;canvas.classList.remove("drag")});
+  pointerEnd(e)});
+canvas.addEventListener("pointercancel",pointerEnd);
 
 /* ---------- hover highlight + tooltip for country / state outlines ---------- */
 let hoverCountry=null,hoverState=null,lastHoverCheck=0,tipIsEvent=false;
@@ -747,7 +771,7 @@ function renderGlobe(t){
   atmoMat.uniforms.uBandY.value=(scan/bandK)/Z;atmoMat.uniforms.uBandH.value=0.16/bandK/Z;
   // land dots at low zoom, lights-only dots over the vector map at high zoom
   dotUniforms.uGrowth.value=G.growth;dotUniforms.uTime.value=t;dotUniforms.uLights.value=LAYERS.lights?1:0;
-  dotUniforms.uBaseD.value=2.5*Math.max(1,Math.sqrt(Z));dotUniforms.uBandK.value=bandK*Z;dotUniforms.uScan.value=scan;
+  dotUniforms.uBaseD.value=2.5*Math.max(1,Math.sqrt(Z))*clamp(baseR/320,.5,1); // smaller dots on a smaller (phone) globe, so they don't merge into a bright filldotUniforms.uBandK.value=bandK*Z;dotUniforms.uScan.value=scan;
   dots.visible=dotA>0.01;dots.material.uniforms.uAlpha.value=dotA;
   lightDots.visible=htA>0.01&&LAYERS.lights;lightDots.material.uniforms.uAlpha.value=htA;
   // graticule
@@ -808,7 +832,8 @@ function frame(now){
     c.el.style.opacity=vis?1:0;c.el.style.pointerEvents=vis?"auto":"none";c.el.classList.toggle("all",showAll);
   }
   if(probe){const q=rot(probe.v),x=innerWidth/2+q.x*Rcss,y=innerHeight/2-q.y*Rcss;
-    const pe=$("probe");pe.style.transform=`translate(${x}px,${y}px)`;pe.style.opacity=q.z>0.05?1:0}
+    const pe=$("probe");pe.style.transform=`translate(${x}px,${y}px)`;pe.style.opacity=q.z>0.05?1:0;
+    pe.classList.toggle("flipx",x>innerWidth-250);pe.classList.toggle("flipy",y>innerHeight-timeH()-260)}
   $("zLbl").textContent=view.z<10?view.z.toFixed(1)+"×":Math.round(view.z)+"×";
   $("coords").innerHTML=`CAM&nbsp;&nbsp;LAT ${view.lat.toFixed(2)}°&nbsp;&nbsp;LON ${(((view.lon+540)%360)-180).toFixed(2)}°&nbsp;&nbsp;ZOOM ${view.z.toFixed(1)}×<br>DRAG TO ROTATE · SCROLL / DOUBLE-CLICK TO ZOOM · CLICK TO PROBE`;
 }

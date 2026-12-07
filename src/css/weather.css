@@ -73,3 +73,48 @@ input[type=range]{width:100%;margin:10px 0 2px;accent-color:var(--c)}
  .links{margin-left:24px}
  .navr{display:none}
 }
+
+/* panel header is a button (the collapsible layer menu on phones), probe card flips to stay on screen */
+.ph{display:flex;align-items:center;gap:6px;width:100%;text-align:left;cursor:default}
+.ph .cur,.ph .chev{display:none}
+.probe.flipx .pcard{left:auto;right:14px}
+.probe.flipy .pcard{top:auto;bottom:10px}
+
+/* ===== phones (log.md entry 23): collapsed layer menu top-left, compact legend top-right, slim time bar ===== */
+@media (max-width:700px){
+ nav{height:54px;padding:0 12px}
+ .logo{font-size:16px;letter-spacing:.24em}
+ .links{margin-left:16px;gap:16px}
+ .panel{top:62px;left:8px;width:calc(50% - 12px);max-height:none;overflow:visible;padding:8px 10px}
+ .ph{cursor:pointer;margin:0;font-size:10px;color:var(--c2)}
+ .ph .cur{display:block;flex:1;min-width:0;color:#e6f8ff;font-family:Inter,system-ui,sans-serif;font-size:12.5px;letter-spacing:0;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-left:4px}
+ .ph .chev{display:block;transition:transform .2s}
+ .panel.open .ph .chev{transform:rotate(180deg)}
+ .panel:not(.open) #layerList,.panel:not(.open) .opts{display:none}
+ .panel.open{width:calc(100% - 16px);z-index:9}
+ .panel.open #layerList{max-height:calc(100vh - 330px);overflow:auto;margin-top:6px}
+ .legend{top:62px;bottom:auto;right:8px;width:calc(50% - 12px);padding:8px 10px}
+ .lt{font-size:12px}
+ .lt span{font-size:9.5px}
+ .lbar{height:7px;margin:6px 0 4px}
+ .lticks{font-size:8.5px}
+ .lnote{display:none}
+ .timebar{bottom:8px;width:calc(100vw - 16px);padding:10px 12px 8px}
+ .valid{font-size:16px}
+ .sub{font-size:9.5px}
+ .tb{padding:5px 7px;font-size:10px}
+ .pcard{min-width:210px;font-size:10.5px}
+ .pcard .r span{white-space:nowrap}
+}
+
+/* phones in landscape / short windows */
+@media (max-height:520px){
+ nav{height:48px}
+ .panel{top:56px;max-height:calc(100vh - 70px)}
+ .legend{top:56px;bottom:auto;right:8px;width:200px;padding:8px 10px}
+ .lnote{display:none}
+ .timebar{left:auto;right:8px;transform:none;width:360px;bottom:8px;padding:8px 12px 6px}
+ .valid{font-size:15px}
+ .sub{display:none}
+}
