@@ -842,3 +842,58 @@ GlobeProject is a website with an interactive globe that lets you view major eve
 **Decisions**
 - Put the chat button at the far right of the banner, the usual place for a primary action. Made it a toggle, since in the banner it stays visible while the chat is open.
 
+## 27. Removed all remaining sample data from the Explore page (2026-12-06) — Trenten
+
+**What I asked for**
+- Clear out the remaining sample data.
+
+**What changed**
+- Branch `real-data-only` from `main` (after PR #11 merged).
+- **What was still sample data, and what replaced it:**
+
+| Was (sample) | Now |
+|---|---|
+| 18 demo city pins with a made-up "light index" | Removed. Clicking any place still gives the probe card with the nearest real city (Natural Earth places). |
+| Left-panel stats: "Active regions" (+%), "Data points", "Cities tracked" | **Events near date** (NOAA events within the current window, with ± years), **Events this era**, **Strongest wind** (the fastest 10 m wind in the loaded NOAA field, with where it is; "—" + "no data" when there's no wind for the date). "Years" (the dial range) was already real and stays. |
+| "Top regions ▾ Light index" side panel | **"Near this date ▾ NOAA events"**: the five most significant NOAA events in the window (type colour, year, place, deaths), each clickable. |
+| LIGHTS layer, whose growth over the years came from a made-up formula, plus the "LIGHT IDX" row in the probe card | Removed. The night-light map in `data.js` has no documented source; only its land mask is still used. |
+| Year histogram heights from a fake formula | **Real NOAA event counts per bar**, square-root scaled, with a tooltip per bar (e.g. "1895–1899: 128 NOAA events"). It's rebuilt once events load. |
+| Location "Population" back-projected at a made-up 1.1%/yr to the selected year | **Natural Earth's ~2019 estimate, labelled "Population (2019 est.)"**, whatever the date. There's no real historical population data yet. |
+| Timezone shown as fact | Labelled "Timezone (approx.)" with "≈", since it's computed from longitude, not real time-zone borders. |
+| Placeholder nav links Timeline / Datasets / About | Removed until those pages exist. |
+
+- **`src/js/app.js`:**
+  - Removed `CITIES`, `hash()`, `yearT()`, `lightIndex()`, `stats()`, `clampYear()`, `G.growth`, the city-pin code (`selectCity()`, the pin loop) and the lights-only dot pass.
+  - The dot shader's lights branch is left switched off (`uLights` 0).
+  - New `updateRealStats()` fills the stats and side panel. It runs on date changes, when the events load and when the wind loads.
+- **`index.html`:** new stat labels/ids, the side-panel header, the trimmed nav, hero text describing what's actually shown, LIGHTS button removed, the era note no longer says "still sample data".
+- **`src/css/style.css`:** styles for the new stat subtitles and the list's detail lines (named `rsub`, because `.sub` is the timeline's slider grid).
+- **`CLAUDE.md`:** a "no sample data" rule. Don't add made-up values; show "—" with the reason when data is missing, and label estimates.
+
+**What I checked**
+- Claude's built-in browser on the already-running local server.
+- **Desktop 1440×900, today:**
+  - 250 events within ±4 years, 5,721 in the Modern era.
+  - Strongest wind 185 km/h at 5°S 84°E (Indian Ocean).
+  - The side panel lists 2023 Turkey (56,697 deaths), 2026 Venezuela, 2025 Myanmar, 2023 Morocco and 2025 Afghanistan. Clicking the first opened its event card.
+  - No pins, no LIGHTS button, nav shows only Explore/Weather.
+  - The location panel shows "Population (2019 est.) 83,429,615 Turkey" and "≈ UTC+2".
+- **Industrial era (Feb 1769):** 91 events within ±7 years, 2,027 in the era, wind "— no data", and the side panel lists 1765–1771 events.
+- **Histogram bug, found and fixed:** the last bar of an era ("1900–1900") also counted 1901–1904. Bars now stop at the dial's end year (28 events for 1900 alone).
+- **Phone 375×812:** layout unchanged (left and side panels hidden there as before), no overflow.
+- No new console errors (the 404 is the missing `favicon.ico`).
+- **Not checked:** other browsers, the deployed site.
+
+**Follow-up test round (same day), and two fixes it found**
+- **Re-tested the whole Explore page.**
+  - Every element id `app.js` uses still exists in `index.html` (56/56).
+  - Layer toggles, zoom in/out/reset, the "Near this date" click (opens the event, jumps the timeline), year slider (2022: wind analysis and new counts), Ancient era (2420 BCE Vesuvius, wind "no data"), play, globe click (probe and location panel) and the chat (greeting, list question) all worked.
+  - Phone pinch, tablet and the Weather page are fine. No script errors.
+- **Fixed, live since PR #7: blank error reasons in the chat.** A shell-quoting slip turned the "strip a trailing full stop" pattern into `/.+$/`, which erased the whole message. Whenever the AI service failed, users saw "isn't available right now ()" and "didn't answer: ." with no reason. It now shows the reason (e.g. "HTTP 404"), or "no response" if there isn't one.
+- **Fixed: stuck hover tooltip after touch.** On phones, a finger drag or pinch triggered the desktop hover tooltip, and the country label stayed on screen afterwards. Touch pointers now skip the hover tooltip. Checked with simulated touch (no tooltip) and mouse moves (tooltips still appear: Maharashtra, Odisha, Myanmar).
+
+**Decisions**
+- **Removed the LIGHTS layer instead of keeping it as "maybe real".** Its time evolution was certainly invented, and the base map's source is unknown. A documented night-lights dataset (e.g. NASA Black Marble) could bring it back properly later.
+- **Population shows the 2019 figure at every date, clearly labelled, rather than nothing,** because it's still useful context. Real historical population (e.g. HYDE / Our World in Data) is a separate dataset to add later.
+- **"Strongest wind" is global, not per-view.** It's simple and always real, and it points at whichever storm is strongest right now.
+

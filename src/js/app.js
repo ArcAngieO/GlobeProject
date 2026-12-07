@@ -7,42 +7,11 @@ import {LineSegmentsGeometry} from "three/addons/lines/LineSegmentsGeometry.js";
 import {LineMaterial} from "three/addons/lines/LineMaterial.js";
 import {findLatestRun,getField,sample,ARCHIVE_START} from "./weather/gfs.js"; // real wind (same code as the Weather page)
 /* =====================================================================
-   PLACEHOLDER DATA — swap these functions for real datasets / APIs.
+   CONSTANTS (the placeholder data that used to live here was removed in log.md entry 27)
    ===================================================================== */
-const CITIES = [
-  {name:"London",lat:51.5,lon:-0.1,base:.82,g:.7},{name:"Paris",lat:48.9,lon:2.35,base:.78,g:.7},
-  {name:"Cairo",lat:30.0,lon:31.2,base:.7,g:1.1},{name:"Lagos",lat:6.5,lon:3.4,base:.45,g:1.5},
-  {name:"Istanbul",lat:41.0,lon:29.0,base:.66,g:1.1},{name:"Nairobi",lat:-1.3,lon:36.8,base:.35,g:1.4},
-  {name:"Cape Town",lat:-33.9,lon:18.4,base:.5,g:.9},{name:"Dubai",lat:25.2,lon:55.3,base:.4,g:1.6},
-  {name:"Moscow",lat:55.75,lon:37.6,base:.74,g:.8},{name:"Mumbai",lat:19.1,lon:72.9,base:.5,g:1.3},
-  {name:"Tokyo",lat:35.7,lon:139.7,base:.92,g:.5},{name:"Shanghai",lat:31.2,lon:121.5,base:.5,g:1.5},
-  {name:"New York",lat:40.7,lon:-74.0,base:.9,g:.55},{name:"São Paulo",lat:-23.5,lon:-46.6,base:.62,g:1},
-  {name:"Mexico City",lat:19.4,lon:-99.1,base:.6,g:1},{name:"Sydney",lat:-33.9,lon:151.2,base:.68,g:.7},
-  {name:"Seattle",lat:47.6,lon:-122.3,base:.6,g:.8},{name:"Kinshasa",lat:-4.3,lon:15.3,base:.28,g:1.5},
-];
 const MONTHS=["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"];
 const MONTHS_LONG=["January","February","March","April","May","June","July","August","September","October","November","December"];
 const DOW=["SUN","MON","TUE","WED","THU","FRI","SAT"];
-function hash(str){let h=2166136261;for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619)}return ((h>>>0)%100000)/100000}
-// clamped here (not at each call site) since the timeline can now scrub to historical/BCE years
-// via the era strip, far outside the archive's real 1990-2026 sample-data range; Math.pow() below
-// would otherwise NaN on a negative t.
-const yearT=y=>(Math.max(1990,Math.min(2026,y))-1990)/36;
-function lightIndex(c,d){
-  const t=yearT(d.y+(d.m-1)/12);
-  const growth=Math.min(1,c.base*(0.55+0.45*Math.pow(t,0.8)*c.g+0.12*t));
-  const season=1+0.04*Math.sin((d.m/12)*Math.PI*2+c.lon/50);
-  const noise=(hash(c.name+d.y+"-"+d.m+"-"+d.d)-.5)*0.05;
-  return Math.max(0.05,Math.min(0.99,growth*season+noise));
-}
-function stats(d){
-  const t=yearT(d.y+(d.m-1)/12), n=hash("s"+d.y+d.m+d.d);
-  const prev=yearT(d.y-1+(d.m-1)/12);
-  const reg=r=>Math.round(380+900*Math.pow(r,0.9));
-  const a=reg(t)+Math.round(n*20), b=reg(prev);
-  return {regions:a,delta:((a-b)/b*100),points:(4.2+44*Math.pow(t,1.3)+n*.4),cities:Math.round(2300+7300*Math.pow(t,.85)+n*30)};
-}
-
 /* =====================================================================
    STATE
    ===================================================================== */
@@ -53,7 +22,6 @@ const $=id=>document.getElementById(id);
 // matters here since the timeline now reaches historical (even BCE, as negative y) dates.
 function makeDate(y,m,d){const dt=new Date(0,m-1,d);dt.setFullYear(y);return dt}
 const dim=(y,m)=>{const dt=new Date(0,0,1);dt.setFullYear(y,m,0);return dt.getDate()};
-const clampYear=y=>Math.max(1990,Math.min(2026,y));
 const yearStr=y=>y<0?`${-y} BCE`:y<1000?`${y} CE`:`${y}`;
 
 /* =====================================================================
@@ -73,8 +41,7 @@ const smoothstep=(a,b,x)=>{x=Math.max(0,Math.min(1,(x-a)/(b-a)));return x*x*(3-2
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const ZMIN=0.75, ZMAX=40;
 const view={lon:18,lat:12,vlon:0,vlat:0,tLon:null,tLat:null,z:1,tz:1};
-const G={growth:.7};
-const LAYERS={wind:true,lights:true,grid:true,borders:true,events:true};
+const LAYERS={wind:true,grid:true,borders:true,events:true};
 
 function decode(b64){const s=atob(b64),a=new Uint8Array(s.length);for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);return a}
 const landBits=decode(EARTH.land), LW=EARTH.landW, LH=EARTH.landH;
@@ -233,7 +200,7 @@ const dotGeo=new THREE.BufferGeometry();
   dotGeo.setAttribute("position",new THREE.BufferAttribute(pos,3));
   dotGeo.setAttribute("aCoast",new THREE.BufferAttribute(PC,1));dotGeo.setAttribute("aLight",new THREE.BufferAttribute(PL,1));
   dotGeo.setAttribute("aLightS",new THREE.BufferAttribute(PLS,1));dotGeo.setAttribute("aSeed",new THREE.BufferAttribute(PS,1));}
-const dotUniforms={uGrowth:{value:.7},uTime:{value:0},uLights:{value:1},uBaseD:{value:2.5},uPR:{value:PR},uAlpha:{value:1}};
+const dotUniforms={uGrowth:{value:.7},uTime:{value:0},uLights:{value:0},uBaseD:{value:2.5},uPR:{value:PR},uAlpha:{value:1}};
 function dotMaterial(lightsOnly){return new THREE.ShaderMaterial({
   defines:lightsOnly?{LIGHTS_ONLY:""}:{},
   uniforms:{...dotUniforms,uAlpha:{value:1}},
@@ -273,7 +240,6 @@ function dotMaterial(lightsOnly){return new THREE.ShaderMaterial({
   transparent:true,depthTest:false,depthWrite:false,blending:THREE.AdditiveBlending,
 })}
 const dots=new THREE.Points(dotGeo,dotMaterial(false));dots.renderOrder=2;dots.frustumCulled=false;globe.add(dots);
-const lightDots=new THREE.Points(dotGeo,dotMaterial(true));lightDots.renderOrder=7;lightDots.frustumCulled=false;globe.add(lightDots);
 
 /* ---------- vector lines (graticule, coastlines, borders, hover) as screen-width GPU lines ---------- */
 // GeoJSON -> flat [x,y,z, x,y,z, ...] segment pairs on a sphere of radius r; long edges are
@@ -341,20 +307,6 @@ function drawStars(){
     x.beginPath();x.arc(Math.random()*c.width,Math.random()*c.height,(Math.random()<.95?.6:1.3)*devicePixelRatio,0,7);x.fill();}
 }
 
-/* ---------- city pings ---------- */
-const pingLayer=$("pings"); let selected=null;
-CITIES.forEach(c=>{
-  const el=document.createElement("div");el.className="ping";
-  el.innerHTML=`<div class="ring"></div><div class="dot"></div><div class="tag mono"></div>`;
-  el.onclick=e=>{e.stopPropagation();selectCity(c)};
-  pingLayer.appendChild(el);c.el=el;c.v=vec(c.lat,c.lon);
-});
-function selectCity(c,fly=true){
-  selected=c;CITIES.forEach(k=>k.el.classList.toggle("sel",k===c));
-  document.querySelectorAll(".region").forEach(r=>r.classList.toggle("sel",r.dataset.n===c?.name));
-  if(c&&fly) flyTo(c.lat,c.lon);
-  if(c){showLocationInfo(c.lat,c.lon);setChatLocation(c.name,c.lat,c.lon)} else hideLocationInfo();
-}
 function flyTo(lat,lon,zoom){view.tLat=clamp(view.z>1.5?lat:lat*0.85,-85,85);view.tLon=lon;if(zoom)view.tz=zoom;wclear()}
 
 /* ---------- real wind: NOAA GFS 10 m wind for the selected date (log.md entry 22) ----------
@@ -387,6 +339,7 @@ function setWind(u,v,label){
   const b=document.querySelector('[data-layer="wind"]');
   if(b){b.classList.toggle("nodata",!u);b.title=u?`Wind: ${label}`:`No wind shown: ${label}`}
   if(probe&&!shownEvent)setProbe(probe.lon,probe.lat);
+  updateRealStats();
 }
 async function loadWind(){
   const d={y:S.y,m:S.m,d:S.d},key=`${d.y}-${d.m}-${d.d}`;
@@ -440,7 +393,6 @@ function stepWind(){
 
 /* ---------- location info (left panel): population + timezone, bundled static dataset ---------- */
 const tzLabel=lon=>{const off=Math.round(lon/15);return `UTC${off>=0?"+":""}${off}`};
-const popForYear=(pop2019,year)=>Math.round(pop2019*Math.pow(1.011,year-2019)); // ~1.1%/yr placeholder global growth
 function countryInfoAt(lat,lon){
   const geo=GEO[activeRes]||GEO["110m"];
   const f=geo.countries?featureAt(geo.countries.features,lon,lat):null;
@@ -454,7 +406,7 @@ function stateInfoAt(lat,lon){
 }
 function nearestCity(lat,lon){
   // searches the full ~7,300-place world dataset (src/data/places.js), not just the 18
-  // demo CITIES used for the light-index simulation — so e.g. a click in Washington state
+  // demo city list that used to drive the (removed) light index — so e.g. a click in Washington state
   // finds Tacoma, not whichever of the 18 happens to be least-far-away.
   const p=vec(lat,lon);let best=null,bestDot=-2;
   for(const place of PLACES){
@@ -469,11 +421,9 @@ function showLocationInfo(lat,lon){
   $("statsGlobal").style.display="none";$("statsLocation").style.display="grid";
   $("heroDefault").style.display="none";$("heroLocation").style.display="block";
   const countryName=ci?ci.name:(st?st.properties.admin:null);
-  // the growth-rate model only compounds sensibly within a few centuries of its ~2019 base
-  // figure; far enough back (BCE/early-CE eras) it decays to an absurd near-zero number, so
-  // treat anything below a sane floor as "not modeled" rather than showing a fake "0"
-  const popRaw=ci&&ci.info?popForYear(ci.info[1],S.y):null;
-  const pop=popRaw&&popRaw>=1000?popRaw:null;
+  // Natural Earth's population estimate (about 2019). Shown as that, whatever date is selected:
+  // there's no real historical population data here yet.
+  const pop=ci&&ci.info?ci.info[1]:null;
   if(ci&&ci.info){
     $("locPop").textContent=pop?fmt(pop):"—";
     $("locCountry").textContent=ci.name;
@@ -482,7 +432,7 @@ function showLocationInfo(lat,lon){
     $("locPop").textContent="—";$("locCountry").textContent="";
     $("locContinent").textContent=land?"Unclaimed":"Ocean region";
   }
-  $("locTz").textContent=tzLabel(lon);
+  $("locTz").textContent="≈ "+tzLabel(lon); // from longitude, not real time-zone borders
   $("locSurface").textContent=land?"Land":"Ocean";
   if(st){
     $("locHeroTitle").innerHTML=`${st.properties.name}<br><span>${countryName||st.properties.admin||""}</span>`;
@@ -492,9 +442,8 @@ function showLocationInfo(lat,lon){
     $("locHeroTitle").innerHTML=land?"Unclaimed Territory":"Open Ocean";
   }
   const bits=[];
-  if(pop)bits.push(`Population ~${fmt(pop)} (country-wide, ${yearStr(S.y)} est.)`);
-  else if(ci&&ci.info)bits.push(`Population not modeled this far back`);
-  bits.push(`Timezone ${tzLabel(lon)}`);
+  if(pop)bits.push(`Population ~${fmt(pop)} (country-wide, 2019 estimate)`);
+  bits.push(`Timezone ≈ ${tzLabel(lon)}`);
   bits.push(land?"Landmass":"Ocean region");
   if(ci&&ci.info)bits.push(ci.info[2]);
   $("locHeroDesc").textContent=bits.join(" · ");
@@ -510,13 +459,12 @@ const dirName=a=>["N","NE","E","SE","S","SW","W","NW"][Math.round(((a%360)+360)%
 function setProbe(lon,lat){
   probe={lon,lat,v:vec(lat,lon)};shownEvent=null;
   const [u,v]=windAt(lon,lat),sp=Math.hypot(u,v)*3.6,from=(Math.atan2(-u,-v)/D2R+360)%360;
-  const land=landAt(lat,lon), li=lightAt(lat,lon), nc=nearestCity(lat,lon);
+  const land=landAt(lat,lon), nc=nearestCity(lat,lon);
   $("probeCard").innerHTML=`<div class="pc-h mono"><span>${Math.abs(lat).toFixed(2)}°${lat>=0?"N":"S"} ${Math.abs(lon).toFixed(2)}°${lon>=0?"E":"W"}</span><button class="pc-x" onclick="clearProbe()">×</button></div>
    <div class="pc-r"><span class="mono">NEAREST CITY</span><b>${nc.city.name}</b><i>${fmt(nc.km)} km</i></div>
    ${sp===sp?`<div class="pc-r"><span class="mono">WIND</span><b>${sp.toFixed(0)} km/h</b><i>from ${dirName(from)} ${from.toFixed(0)}°</i></div>`:`<div class="pc-r"><span class="mono">WIND</span><b>—</b><i>${WIND.label}</i></div>`}
    <div class="pc-r"><span class="mono">SURFACE</span><b>${land?"Land":"Ocean"}</b></div>
-   <div class="pc-r"><span class="mono">LIGHT IDX</span><b>${li.toFixed(2)}</b><div class="pc-bar"><i style="width:${li*100}%"></i></div></div>
-   <div class="pc-f mono">${WIND.u?`WIND: ${WIND.label.toUpperCase()} · `:""}LIGHT IDX: SAMPLE DATA</div>`;
+   ${WIND.u?`<div class="pc-f mono">WIND: ${WIND.label.toUpperCase()}</div>`:""}`;
   $("probe").style.display="block";
   showLocationInfo(lat,lon);
   setChatLocation(nc.city.name,lat,lon);
@@ -576,6 +524,7 @@ function initEvents(list){
   evPoints=new THREE.Points(g,m);evPoints.renderOrder=6;evPoints.frustumCulled=false;globe.add(evPoints);
   needsRedraw=true;
   $("eventsCount").textContent=fmt(n);
+  rebuildHist(yearMin,yearMax);updateRealStats();
   if(chatOpen&&!currentEvent)surfaceNearestEvent();
 }
 function updateEventUniforms(Z){
@@ -686,7 +635,7 @@ canvas.addEventListener("pointerup",e=>{
     view.vlon=view.vlat=0;
     const ll=invert(e.clientX*QUALITY,e.clientY*QUALITY);
     const ev=eventAtScreen(e.clientX,e.clientY);
-    if(ev)showEvent(ev);else if(ll){setProbe(ll[0],ll[1])}else{clearProbe();selectCity(null,false)}
+    if(ev)showEvent(ev);else if(ll){setProbe(ll[0],ll[1])}else{clearProbe();hideLocationInfo()}
   }
   pointerEnd(e)});
 canvas.addEventListener("pointercancel",pointerEnd);
@@ -695,6 +644,8 @@ canvas.addEventListener("pointercancel",pointerEnd);
 let hoverCountry=null,hoverState=null,lastHoverCheck=0,tipIsEvent=false;
 const geoTip=$("geoTip");
 canvas.addEventListener("pointermove",e=>{
+  // touch has no hover: a finger drag/pinch would otherwise leave a stale country label on screen
+  if(e.pointerType==="touch"){geoTip.classList.remove("show");return}
   if(!drag)geoTip.style.transform=`translate(${e.clientX+16}px,${e.clientY+18}px)`;
   if(drag)return;
   const now=performance.now();if(now-lastHoverCheck<70)return;lastHoverCheck=now;
@@ -755,10 +706,9 @@ function renderGlobe(t){
   bodyMat.uniforms.uHt.value=htA;
   atmoMat.uniforms.uAtmo.value=R<Math.hypot(W,H)?1:0;
   // land dots at low zoom, lights-only dots over the vector map at high zoom
-  dotUniforms.uGrowth.value=G.growth;dotUniforms.uTime.value=t;dotUniforms.uLights.value=LAYERS.lights?1:0;
+  dotUniforms.uTime.value=t;
   dotUniforms.uBaseD.value=2.5*Math.max(1,Math.sqrt(Z))*clamp(baseR/320,.5,1); // smaller dots on a smaller (phone) globe, so they don't merge into a bright fill
   dots.visible=dotA>0.01;dots.material.uniforms.uAlpha.value=dotA;
-  lightDots.visible=htA>0.01&&LAYERS.lights;lightDots.material.uniforms.uAlpha.value=htA;
   // graticule
   const step=Z<2?10:Z<5?5:Z<12?2:1;
   for(const s of [10,5,2,1])show(s===step&&LAYERS.grid?gridLine(s):GRID[s],s===step&&LAYERS.grid);
@@ -799,7 +749,7 @@ function frame(now){
       view.lon+=view.vlon;view.lat=clamp(view.lat+view.vlat,-85,85);view.vlon*=0.9;view.vlat*=0.9;
       if(Math.abs(view.vlon)+Math.abs(view.vlat)>0.01)wclear();
       // gentle auto-spin only at overview zoom, like a screensaver
-      else if(!selected&&!probe&&view.z<1.3) view.lon+=dt*2.2;
+      else if(!probe&&view.z<1.3) view.lon+=dt*2.2;
     }
   }
   const pz=view.z;view.z+=(view.tz-view.z)*Math.min(1,dt*7);if(Math.abs(view.tz-view.z)<0.001)view.z=view.tz;
@@ -807,13 +757,6 @@ function frame(now){
   renderGlobe(t);
   stepWind();
   // overlays that sit on top of the canvas
-  const showAll=view.z>3;
-  for(const c of CITIES){
-    const q=rot(c.v),x=innerWidth/2+q.x*Rcss,y=innerHeight/2-q.y*Rcss;
-    c.el.style.transform=`translate(${x}px,${y}px) scale(${0.6+0.4*Math.max(0,q.z)})`;
-    const vis=q.z>0.12&&x>-50&&y>-50&&x<innerWidth+50&&y<innerHeight+50;
-    c.el.style.opacity=vis?1:0;c.el.style.pointerEvents=vis?"auto":"none";c.el.classList.toggle("all",showAll);
-  }
   if(probe){const q=rot(probe.v),x=innerWidth/2+q.x*Rcss,y=innerHeight/2-q.y*Rcss;
     const pe=$("probe");pe.style.transform=`translate(${x}px,${y}px)`;pe.style.opacity=q.z>0.05?1:0;
     pe.classList.toggle("flipx",x>innerWidth-250);pe.classList.toggle("flipy",y>innerHeight-timeH()-260)}
@@ -831,15 +774,18 @@ const hist=$("hist");
 let yearMin=1900,yearMax=new Date().getUTCFullYear(); // "Today" end of the Modern era (was fixed at 2026)
 function rebuildHist(min,max){
   hist.innerHTML="";
-  const span=max-min,bars=Math.max(1,Math.min(span,40)),stepSize=Math.max(1,Math.round(span/bars));
+  const span=max-min,bars=Math.max(1,Math.min(span,40)),stepSize=Math.max(1,Math.round(span/bars)),counts=[];
   for(let y=min;y<=max;y+=stepSize){
     const i=document.createElement("i");
-    const s=stats({y:clampYear(y),m:6,d:15});
-    i.style.height=(18+82*(s.regions-380)/(1290-380))+"%";
-    i.title=yearStr(y);i.dataset.y=y;
+    // bar height = how many NOAA events fall in this slice of the dial (square-root scaled)
+    const end=Math.min(y+stepSize,max+1); // the last bar stops at the dial's end year
+    const n=EV.length?EV.reduce((c,e)=>c+(e._y>=y&&e._y<end?1:0),0):0;
+    counts.push([i,n]);
+    i.title=`${yearStr(y)}${stepSize>1?"–"+yearStr(Math.min(max,y+stepSize-1)):""}: ${fmt(n)} NOAA event${n===1?"":"s"}`;i.dataset.y=y;
     i.onclick=()=>{S.y=y;update()};
     hist.appendChild(i);
   }
+  const maxN=Math.max(1,...counts.map(c=>c[1]));for(const [i,n] of counts)i.style.height=(n?12+88*Math.sqrt(n/maxN):4)+"%";
 }
 function niceStep(raw){
   if(raw<=0)return 1;
@@ -887,6 +833,21 @@ function markEra(){
 }
 const erasTab=$("erasTab"),erasWrap=$("erasWrap");let erasOpen=false;
 erasTab.onclick=()=>{erasOpen=!erasOpen;erasWrap.classList.toggle("open",erasOpen);erasTab.textContent=(erasOpen?"▼":"▲")+" HISTORICAL ERAS"};
+/* ---------- left-panel stats + "near this date" list: real numbers only (log.md entry 27) ---------- */
+function updateRealStats(){
+  if(EV.length){
+    const Y=curYear(),w=evWindow(),near=searchEvents({from:Y-w,to:Y+w,exact:true,limit:1e6});
+    $("stNear").textContent=fmt(near.length);$("stNearSub").textContent=`±${w<10?w.toFixed(0):Math.round(w)} yrs`;
+    $("stEra").textContent=fmt(searchEvents({from:yearMin,to:yearMax,limit:1e6}).length);
+    $("nearList").innerHTML=near.slice(0,5).map(e=>`<div class="region" data-id="${e.id}"><div class="r"><b style="background:rgb(${EV_TYPES[e.t].color.map(c=>c*255|0)})"></b>${e.name.replace(/ · .*/,"")}<span class="mono">${e.y<0?yearStr(e.y):e.y}</span></div><div class="rsub">${e.place||e.country||""}${evDeaths(e)?` · ${evDeaths(e)} deaths`:""}</div></div>`).join("")||'<div class="rsub" style="padding:6px 2px">No significant NOAA events within this window.</div>';
+    $("nearList").querySelectorAll(".region").forEach(r=>r.onclick=()=>showEventById(r.dataset.id));
+  }
+  // strongest 10 m wind anywhere in the loaded NOAA field (so "—" when there's no real wind for the date)
+  if(WIND.u){let best=0,bi=0;const U=WIND.u.values,V=WIND.v.values;for(let i=0;i<U.length;i++){const s=U[i]*U[i]+V[i]*V[i];if(s>best){best=s;bi=i}}
+    const lat=WIND.u.la1-Math.floor(bi/WIND.u.ni)*WIND.u.dj,lon=((bi%WIND.u.ni)*WIND.u.di+180)%360-180;
+    $("stWind").textContent=`${Math.round(Math.sqrt(best)*3.6)}`;$("stWindSub").textContent=`km/h · ${Math.abs(lat).toFixed(0)}°${lat>=0?"N":"S"} ${Math.abs(lon).toFixed(0)}°${lon>=0?"E":"W"}`;}
+  else{$("stWind").textContent="—";$("stWindSub").textContent="no data";}
+}
 function setFill(el){el.style.setProperty("--p",((el.value-el.min)/(el.max-el.min)*100)+"%")}
 function fmt(n){return n.toLocaleString("en-US")}
 function update(){
@@ -899,18 +860,9 @@ function update(){
   $("ctx").textContent=`CONTEXT · ${MONTHS[S.m-1]} ${S.d} ${yearStr(S.y)}`;
   [...hist.children].forEach(b=>b.classList.toggle("a",+b.dataset.y===S.y));
   markEra();
-  const st=stats(S);
-  $("sRegions").textContent=fmt(st.regions);
-  const de=$("sDelta");de.textContent=(st.delta>=0?"+":"")+st.delta.toFixed(0)+"%";de.classList.toggle("neg",st.delta<0);
-  $("sPoints").textContent=st.points.toFixed(1)+"M";$("sCities").textContent=fmt(st.cities);$("sYears").textContent=`${yearStr(yearMin)}–${yearStr(yearMax)}`;
-  scheduleWind();G.growth=0.35+0.65*yearT(S.y+(S.m-1)/12);
-  // regions
-  const vals=CITIES.map(c=>({c,v:lightIndex(c,S)})).sort((a,b)=>b.v-a.v).slice(0,5);
-  const box=$("regions");
-  box.innerHTML=vals.map(o=>`<div class="region${selected===o.c?" sel":""}" data-n="${o.c.name}"><div class="r"><b></b>${o.c.name}<span class="mono">${o.v.toFixed(2)}</span></div><div class="bar"><i style="width:${o.v*100}%"></i></div></div>`).join("");
-  box.querySelectorAll(".region").forEach(r=>r.onclick=()=>selectCity(CITIES.find(c=>c.name===r.dataset.n)));
-  CITIES.forEach(c=>c.el.querySelector(".tag").textContent=
-    `${c.name.toUpperCase()} · ${Math.abs(c.lat).toFixed(1)}°${c.lat>=0?"N":"S"} · LI ${lightIndex(c,S).toFixed(2)}`);
+  $("sYears").textContent=`${yearStr(yearMin)}–${yearStr(yearMax)}`;
+  updateRealStats();
+  scheduleWind();
   if(shownEvent)showEvent(shownEvent);else if(probe)showLocationInfo(probe.lat,probe.lon);
   onDateChange();
 }
@@ -942,7 +894,7 @@ addEventListener("keydown",e=>{if(e.target.tagName==="INPUT"&&e.target.type!=="r
       wrong with full confidence; accepted deliberately (log.md entry 16).
    ===================================================================== */
 const msgs=$("msgs");let chatOpen=false,lastChatDate="",lastChatLocKey="";
-let chatLoc=null; // {name, country, state, lat, lon} — set by selectCity()/setProbe()
+let chatLoc=null; // {name, country, state, lat, lon} — set by setProbe()
 let chatHistory=[]; // [{role,content},...] sent to /api/chat for short-term multi-turn context
 let currentEvent=null; // the NOAA event currently in view in the chat (card shown / discussed)
 function add(html,cls="bot",who="TERRA AI"){
@@ -1176,8 +1128,8 @@ async function getAIResponse(q){
     return renderReply(reply)+(found.length?`<div class="mono" style="font-size:10px;color:#86aebd;margin-top:8px">FROM NOAA NCEI RECORDS</div>${evList(found.slice(0,5))}`:"");
   }catch(err){
     // AI unavailable (no key, rate limit, network): a disaster question can still be answered from the records
-    if(disaster)return `The AI service isn't available right now (${esc(err.message.replace(/.+$/,""))}), so here's what NOAA's records show. `+await searchEventsReply(q);
-    return `Sorry — the AI service didn't answer: ${esc(err.message.replace(/.+$/,""))}. If this keeps happening, check that GROQ_API_KEY is set in Vercel and the site's been redeployed since.`;
+    if(disaster)return `The AI service isn't available right now (${esc((err.message||"no response").replace(/\.+$/,""))}), so here's what NOAA's records show. `+await searchEventsReply(q);
+    return `Sorry — the AI service didn't answer: ${esc((err.message||"no response").replace(/\.+$/,""))}. If this keeps happening, check that GROQ_API_KEY is set in Vercel and the site's been redeployed since.`;
   }
 }
 $("form").onsubmit=e=>{e.preventDefault();const q=$("q").value.trim();if(!q)return;$("q").value="";ask(q)};
