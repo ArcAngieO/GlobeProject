@@ -1219,7 +1219,55 @@ async function askModel(q){
   throw new Error("too many tool calls");
 }
 
+/* ---------- "take me to ..." : jumps the globe + timeline (and era display) to a time/place ----------
+   NOAA first (free, can't hallucinate) when the request names a disaster type or known volcano;
+   otherwise asks Groq to resolve the place+year, since NOAA has no general historical knowledge. */
+function jumpToTime(lat,lon,y,m=1,d=1){
+  if(y<yearMin||y>yearMax){const era=ERAS.find(x=>y>=x.ymin&&y<=x.ymax)||ERAS[0];yearMin=era.ymin;yearMax=era.ymax;rebuildHist(yearMin,yearMax);rebuildTicks(yearMin,yearMax)}
+  S.y=y;S.m=m;S.d=Math.min(d,dim(y,m));update();flyTo(lat,lon,3);
+}
+async function resolveTimeTravel(text){
+  const res=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mode:"locate",message:text})});
+  const data=await res.json().catch(()=>({}));
+  if(!res.ok)throw new Error(data.error||`HTTP ${res.status}`);
+  let j;try{j=JSON.parse((data.reply||"").trim().replace(/^```(?:json)?\s*|\s*```$/g,""))}catch{return null}
+  if(!j||!Number.isFinite(j.lat)||!Number.isFinite(j.lon)||!Number.isFinite(j.year))return null;
+  return {lat:clamp(j.lat,-85,85),lon:((+j.lon+540)%360)-180,year:Math.round(j.year),
+    month:Number.isFinite(j.month)?Math.min(12,Math.max(1,j.month|0)):1,
+    day:Number.isFinite(j.day)?Math.max(1,j.day|0):1,
+    label:typeof j.label==="string"?j.label.slice(0,80):null};
+}
+async function timeTravel(q){
+  const rest=q.replace(/^.*?\btake me (?:back )?to\b\s*/i,"").trim()||q;
+  if(EV.length){
+    const f=parseQuestion(rest);
+    if(f.types||f.text){ // clearly a NOAA-tracked disaster/volcano: use the real record, never the model
+      const top=searchEvents({from:f.from??-1e9,to:f.to??1e9,types:f.types,text:f.text,country:f.country,
+        sort:f.sort==="recent"?"date":f.sort||"sig",limit:1});
+      if(top.length){
+        const e=top[0];
+        jumpToTime(e.lat,e.lon,e.y,e.m||1,e.d||1);
+        currentEvent=e;if(chatOpen)lastChatDate=ds();
+        return `Taking you to ${bold(e.name)} — ${bold(evDate(e))}${e.place?`, ${e.place}`:""}.`+evCard(e);
+      }
+    }
+  }
+  // not a NOAA-tracked disaster (or no match): fall back to the model for general historical knowledge.
+  // It can still be confidently wrong here -- there's no retrieval step for this, same caveat as any
+  // other question outside NOAA's records (see CLAUDE.md).
+  try{
+    const loc=await resolveTimeTravel(rest);
+    if(!loc)return `I couldn't work out a specific place and time for "${esc(rest)}" — try naming a place, person or event more directly.`;
+    jumpToTime(loc.lat,loc.lon,loc.year,loc.month,loc.day);
+    if(chatOpen)lastChatDate=ds();
+    return `Taking you to ${bold(loc.label||rest)} — ${bold(yearStr(loc.year))}.`;
+  }catch(err){
+    return `The AI service couldn't work that out: ${esc((err.message||"no response").replace(/\.+$/,""))}.`;
+  }
+}
+
 async function getAIResponse(q){
+  if(/\btake me (?:back )?to\b/i.test(q))return timeTravel(q);
   const t=q.toLowerCase(),e=currentEvent;
   // deterministic intents about the NOAA event currently in view, if any
   if(e&&/\b(where|location)\b/.test(t)&&!/\b(quake|erupt|volcan|tsunami)/.test(t))
