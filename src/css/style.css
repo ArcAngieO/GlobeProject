@@ -282,3 +282,8 @@ nav .aibtn b{font-size:11px;letter-spacing:.12em}
 nav .aibtn.on{background:rgba(95,216,255,.2);border-color:var(--c)}
 @media (max-width:860px){nav .aibtn{margin-left:auto}}
 @media (max-width:420px){nav .aibtn .av{display:none} nav .aibtn{padding:5px 10px} nav .aibtn b{font-size:10px;letter-spacing:.08em} .links{margin-left:10px;gap:10px} .logo{letter-spacing:.18em}}
+
+/* real-data stats + "near this date" list (log.md entry 27) */
+#stNearSub,#stWindSub{color:#86aebd;font-style:normal}
+.region .rsub,#nearList>.rsub{font-size:10.5px;color:#86aebd;margin:3px 0 0 15px;line-height:1.35}
+.region{cursor:pointer}
