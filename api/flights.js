@@ -1,30 +1,32 @@
-// Vercel serverless function — proxies live aircraft positions from adsb.fi's free, keyless public
-// ADS-B API (https://github.com/adsbfi/opendata). Needed because adsb.fi sends no CORS headers (checked
-// directly: a cross-origin fetch gets no Access-Control-Allow-Origin at all), so the browser can't call
-// it on its own. Raw fetch, no SDK, no npm dependency -- same shape as api/chat.js.
+// Vercel serverless function -- proxies live aircraft positions from OpenSky Network's free, keyless
+// public REST API (https://opensky-network.org). Needed because OpenSky sends
+// `Access-Control-Allow-Origin: https://opensky-network.org` (checked directly: it's locked to their
+// own site), so the browser can't call it on its own. Raw fetch, no SDK, no npm dependency -- same
+// shape as api/chat.js.
 //
-// adsb.fi's own terms (github.com/adsbfi/opendata): personal/non-commercial use only, public endpoints
-// rate-limited to 1 request/second, and "you must cite adsb.fi and include a link to our home page"
-// (done in flights.html's credit line and in each aircraft's info card, which links to adsb.fi's own
-// public globe for that aircraft).
+// Switched here from adsb.fi (log.md, 2026-12-06/07): adsb.fi only offers a point+radius query, so
+// "planes everywhere on the globe" meant either a small area at a time or tiling many requests against
+// its 1 req/s limit. OpenSky's /states/all has no location parameter at all -- one request returns
+// EVERY aircraft it's currently tracking worldwide (confirmed directly: ~5,800 aircraft in one call).
 //
-// Efficiency (the point of this whole function): one query is a single point + radius (adsb.fi has no
-// bounding-box/global endpoint for public use), the response is trimmed to the few fields the globe
-// actually draws, and a short in-memory cache means several browsers (or the same browser polling)
-// asking about roughly the same area within CACHE_TTL_MS share one upstream fetch instead of each
-// making their own -- which also keeps us well under adsb.fi's 1 req/s cap.
+// OpenSky's terms (openskynetwork.github.io/opensky-api, opensky-network.org/about/terms-of-use):
+// personal/research/educational use is fine without permission; commercial use needs a licence from
+// OpenSky. Attribution is required wherever the data is shown: "Source: The OpenSky Network,
+// https://opensky-network.org" (done in flights.html's credit line).
+//
+// Budget: the anonymous tier gets ~400 request credits/day, and a whole-world /states/all query costs
+// ~5 of them (confirmed directly via the X-Rate-Limit-Remaining response header) -- about 80 calls/day.
+// This function shares ONE cached response across every visitor (not keyed per location, unlike the
+// old adsb.fi version, since this is now a single global dataset everyone sees the same copy of), with
+// a cache lifetime long enough that even with many visitors polling, real calls to OpenSky stay far
+// under that daily budget.
 
-const MAX_DIST = 250;        // nmi -- adsb.fi's own documented ceiling for /v3/lat/.../lon/.../dist/...
-const CACHE_TTL_MS = 15000;  // matches the client's own minimum poll interval (src/js/flights/main.js)
-const GRID = 1;              // degrees -- query points this close round to the same cache entry
-const MAX_AIRCRAFT = 300;    // payload cap; a 250 nmi radius over a busy hub can return more than this
+const CACHE_TTL_MS = 20 * 60 * 1000; // 20 min -- matches the client's own "every 15-20 min" poll
+const MAX_AIRCRAFT = 4000;           // payload/render cap; a full world snapshot can run ~5,000-9,000
 
-const cache = new Map(); // key "lat,lon,dist" -> {time, body}
+let cache = null; // {time, body} -- one shared entry, not per-location (there's no location parameter)
 
-function clampNum(x, lo, hi, dflt) {
-  const n = Number(x);
-  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt;
-}
+const M_TO_FT = 1 / 0.3048, MS_TO_KT = 1 / 0.514444;
 
 module.exports = async function handler(req, res) {
   if (req.method !== "GET") {
@@ -32,57 +34,39 @@ module.exports = async function handler(req, res) {
     return;
   }
 
-  const lat = clampNum(req.query.lat, -90, 90, null);
-  const lon = clampNum(req.query.lon, -180, 180, null);
-  const dist = Math.round(clampNum(req.query.dist, 10, MAX_DIST, 200));
-  if (lat == null || lon == null) {
-    res.status(400).json({ error: "Missing lat/lon." });
-    return;
-  }
-
-  // round to a coarse grid so nearby browsers (or the same one, polling) share one cached fetch
-  const gLat = (Math.round(lat / GRID) * GRID).toFixed(1);
-  const gLon = (Math.round(lon / GRID) * GRID).toFixed(1);
-  const key = `${gLat},${gLon},${dist}`;
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.time < CACHE_TTL_MS) {
-    res.status(200).json(hit.body);
+  if (cache && Date.now() - cache.time < CACHE_TTL_MS) {
+    res.status(200).json(cache.body);
     return;
   }
 
   try {
-    const r = await fetch(`https://opendata.adsb.fi/api/v3/lat/${gLat}/lon/${gLon}/dist/${dist}`, {
-      headers: { accept: "application/json" },
-    });
+    const r = await fetch("https://opensky-network.org/api/states/all", { headers: { accept: "application/json" } });
     if (!r.ok) {
-      res.status(r.status === 429 ? 429 : 502).json({ error: `adsb.fi returned HTTP ${r.status}` });
+      res.status(r.status === 429 ? 429 : 502).json({ error: `OpenSky returned HTTP ${r.status}` });
       return;
     }
     const data = await r.json();
-    const aircraft = (Array.isArray(data.ac) ? data.ac : [])
-      .filter(a => Number.isFinite(a.lat) && Number.isFinite(a.lon))
+    // each state is a fixed-position array, not an object -- see the field list in OpenSky's REST docs
+    const aircraft = (Array.isArray(data.states) ? data.states : [])
+      .filter(s => Number.isFinite(s[5]) && Number.isFinite(s[6])) // 5=lon, 6=lat
       .slice(0, MAX_AIRCRAFT)
-      .map(a => ({
-        hex: a.hex,
-        call: (a.flight || "").trim() || null,
-        reg: a.r || null,
-        type: a.t || null,
-        desc: a.desc || null,
-        lat: a.lat,
-        lon: a.lon,
-        alt: a.alt_baro === "ground" ? "ground" : (Number.isFinite(a.alt_baro) ? a.alt_baro : null),
-        spd: Number.isFinite(a.gs) ? a.gs : null,       // knots
-        hdg: Number.isFinite(a.track) ? a.track : (Number.isFinite(a.true_heading) ? a.true_heading : null),
-      }));
+      .map(s => {
+        const [hex, callsign, country, , , lon, lat, baroAlt, onGround, velocity, track, , , geoAlt] = s;
+        const altM = baroAlt ?? geoAlt;
+        return {
+          hex,
+          call: (callsign || "").trim() || null,
+          country: country || null,
+          lat, lon,
+          alt: onGround ? "ground" : (Number.isFinite(altM) ? Math.round(altM * M_TO_FT) : null),
+          spd: Number.isFinite(velocity) ? velocity * MS_TO_KT : null, // knots, same unit the client already converts from
+          hdg: Number.isFinite(track) ? track : null,
+        };
+      });
     const body = { t: Date.now(), aircraft };
-    cache.set(key, { time: Date.now(), body });
-    if (cache.size > 500) { // this instance has cached a lot of distinct areas -- drop the stalest
-      let oldestKey = null, oldestTime = Infinity;
-      for (const [k, v] of cache) if (v.time < oldestTime) { oldestTime = v.time; oldestKey = k; }
-      if (oldestKey) cache.delete(oldestKey);
-    }
+    cache = { time: Date.now(), body };
     res.status(200).json(body);
   } catch (err) {
-    res.status(502).json({ error: "Could not reach adsb.fi." });
+    res.status(502).json({ error: "Could not reach OpenSky." });
   }
 };
