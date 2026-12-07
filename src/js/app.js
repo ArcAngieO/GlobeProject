@@ -456,7 +456,9 @@ function hideLocationInfo(){
 /* ---------- probe marker (click anywhere, like earth's location readout) ---------- */
 let probe=null;
 const dirName=a=>["N","NE","E","SE","S","SW","W","NW"][Math.round(((a%360)+360)%360/45)%8];
-function setProbe(lon,lat){
+// builds the click-style probe bubble at a point, without touching chatLoc (setProbe below does that;
+// timeTravel() below reuses this so "take me to" shows the same bubble a real click would)
+function renderProbeAt(lat,lon){
   probe={lon,lat,v:vec(lat,lon)};shownEvent=null;shownVoyage=null;
   const [u,v]=windAt(lon,lat),sp=Math.hypot(u,v)*3.6,from=(Math.atan2(-u,-v)/D2R+360)%360;
   const land=landAt(lat,lon), nc=nearestCity(lat,lon);
@@ -467,6 +469,10 @@ function setProbe(lon,lat){
    ${WIND.u?`<div class="pc-f mono">WIND: ${WIND.label.toUpperCase()}</div>`:""}`;
   $("probe").style.display="block";
   showLocationInfo(lat,lon);
+  return nc;
+}
+function setProbe(lon,lat){
+  const nc=renderProbeAt(lat,lon);
   setChatLocation(nc.city.name,lat,lon);
 }
 function clearProbe(){probe=null;shownEvent=null;shownVoyage=null;$("probe").style.display="none";hideLocationInfo()}
@@ -1247,6 +1253,7 @@ async function timeTravel(q){
       if(top.length){
         const e=top[0];
         jumpToTime(e.lat,e.lon,e.y,e.m||1,e.d||1);
+        showEvent(e); // the same bubble/card a click on its marker would show
         currentEvent=e;if(chatOpen)lastChatDate=ds();
         return `Taking you to ${bold(e.name)} — ${bold(evDate(e))}${e.place?`, ${e.place}`:""}.`+evCard(e);
       }
@@ -1259,8 +1266,22 @@ async function timeTravel(q){
     const loc=await resolveTimeTravel(rest);
     if(!loc)return `I couldn't work out a specific place and time for "${esc(rest)}" — try naming a place, person or event more directly.`;
     jumpToTime(loc.lat,loc.lon,loc.year,loc.month,loc.day);
-    if(chatOpen)lastChatDate=ds();
-    return `Taking you to ${bold(loc.label||rest)} — ${bold(yearStr(loc.year))}.`;
+    const nc=renderProbeAt(loc.lat,loc.lon); // same bubble a click on the globe would show
+    const label=loc.label||nc.city.name;
+    currentEvent=null;
+    chatLoc={name:label,country:countryInfoAt(loc.lat,loc.lon)?.name||null,state:stateInfoAt(loc.lat,loc.lon)?.properties?.name||null,lat:loc.lat,lon:loc.lon};
+    lastChatDate=ds();lastChatLocKey=`${chatLoc.name}|${loc.lat}|${loc.lon}`;
+    const head=`Taking you to ${bold(label)} — ${bold(yearStr(loc.year))}.`;
+    // ask the same model for the usual "what's going on here" context, now grounded on the new place/date
+    try{
+      const {reply,found}=await askModel(rest);
+      chatHistory.push({role:"user",content:rest},{role:"assistant",content:reply});
+      if(chatHistory.length>20)chatHistory=chatHistory.slice(-20);
+      if(found.length)currentEvent=found[0];
+      return `${head}<br><br>${renderReply(reply)}`+(found.length?`<div class="mono" style="font-size:10px;color:#86aebd;margin-top:8px">FROM NOAA NCEI RECORDS</div>${evList(found.slice(0,5))}`:"");
+    }catch{
+      return head; // the jump still worked even if the follow-up summary didn't
+    }
   }catch(err){
     return `The AI service couldn't work that out: ${esc((err.message||"no response").replace(/\.+$/,""))}.`;
   }

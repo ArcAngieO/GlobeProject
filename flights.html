@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TERRA · Live Flights</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="src/css/style.css">
+<link rel="stylesheet" href="src/css/flights.css">
+</head>
+<body>
+<canvas id="stars"></canvas>
+<div class="bg"></div>
+<canvas id="globe"></canvas>
+<canvas id="planes"></canvas>
+<div id="pings"><div id="probe" class="probe"><div class="pdot"></div><div id="probeCard" class="pcard"></div></div></div>
+
+<nav>
+ <a class="logo" href="index.html"><i></i>TERRA</a>
+ <div class="links"><a href="index.html">Explore</a><a href="weather.html">Weather</a><a class="on" href="flights.html">Flights</a></div>
+ <div class="layers">
+  <button class="zb" id="zOut" title="Zoom out">−</button><span class="zl mono" id="zLbl">1.0×</span><button class="zb" id="zIn" title="Zoom in">+</button>
+  <button class="zb" id="zReset" title="Reset view">⟲</button>
+ </div>
+</nav>
+
+<section class="left" id="left">
+ <div class="eyebrow mono">// LIVE AIR TRAFFIC</div>
+ <h1>Planes in<br>the sky, <span>right<br>now.</span></h1>
+ <p>Drag to rotate the globe. Shows real aircraft currently broadcasting ADS-B near the center of your view, from community ground receivers. Click one for its altitude, speed and heading.</p>
+ <div class="stats" id="statsFlights">
+  <div class="stat"><small class="mono">AIRCRAFT NEARBY</small><div><span id="stCount">—</span><em id="stCountSub"></em></div></div>
+  <div class="stat"><small class="mono">FASTEST</small><div><span id="stFast">—</span><em id="stFastSub"></em></div></div>
+  <div class="stat"><small class="mono">HIGHEST</small><div><span id="stHigh">—</span><em id="stHighSub"></em></div></div>
+  <div class="stat"><small class="mono">LAST UPDATE</small><div id="stAge">—</div></div>
+ </div>
+</section>
+
+<div class="coords mono" id="coords">CAM LAT 0° LON 0°<br>DRAG TO ROTATE · SCROLL TO ZOOM · CLICK A PLANE</div>
+<div class="credit mono">LIVE ADS-B DATA: <a href="https://adsb.fi" target="_blank" rel="noopener">ADSB.FI</a> · PERSONAL/NON-COMMERCIAL USE</div>
+
+<script src="src/js/data.js"></script>
+<script src="src/vendor/d3.min.js"></script>
+<script src="src/vendor/topojson-client.min.js"></script>
+<script src="src/data/topo110m.js"></script>
+<script src="src/data/topo50m.js"></script>
+<script type="importmap">{"imports":{"three":"./src/vendor/three/three.module.js","three/addons/":"./src/vendor/three/addons/"}}</script>
+<script type="module" src="src/js/flights/main.js"></script>
+</body>
+</html>
