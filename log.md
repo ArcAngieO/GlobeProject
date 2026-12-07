@@ -760,3 +760,85 @@ GlobeProject is a website with an interactive globe that lets you view major eve
   - the demo city pins (sample data for the light index).
   Any of these can go the same way if wanted.
 
+## 25. Removed LIVE FEED, moved the layer buttons into the top banner, smaller timeline (2026-12-06) — Trenten
+
+**What I asked for**
+- Erase the blinking "LIVE FEED" bit. Shrink the timeline a bit so it takes up less of the screen. Combine the WIND, LIGHTS, GRID buttons into the top banner with the TERRA logo and the Explore/Weather links.
+
+**What changed**
+- Branch `nav-layers` from `main` (after PR #10 merged).
+- `index.html`:
+  - Removed the LIVE FEED label and its blinking dot.
+  - Moved the whole layer/zoom bar (WIND, LIGHTS, GRID, BORDERS, EVENTS, zoom −/+, reset) from a floating pill under the banner into the `<nav>` banner, on the right. The buttons, ids and click handlers are unchanged.
+- `src/css/style.css`:
+  - Removed the `.navr`/`.live` styles and the blink animation.
+  - `.layers` is now a group inside the banner, with no fixed position.
+  - **Responsive behaviour:**
+    - Below 1180px the placeholder nav links (Timeline/Datasets/About, which don't go anywhere yet) drop out to make room.
+    - Below 860px the banner wraps the layer bar onto a second row that scrolls sideways.
+    - In landscape (height ≤ 520px) it stays on one row and scrolls in the space left.
+  - Things placed under the banner on narrow screens (the chat pill and the opened chat) now use `--navH` instead of fixed pixel tops.
+  - **Timeline:**
+    - Desktop panel 440px → 360px wide, with smaller padding, date 30px → 22px, histogram 26px → 16px and tighter slider spacing. It went from 440×318 to 360×236 (about 40% less area).
+    - Phone date 21px → 18px.
+    - Landscape panel 340px → 310px.
+    - The era strip's right edge follows the narrower panel.
+- `src/js/app.js` — sets `--navH` from the banner's live height (ResizeObserver), next to the existing `--timeH`.
+- `CLAUDE.md` — notes that the layer bar lives in the banner and that positions under it must use `--navH`.
+
+**What I checked**
+- Claude's built-in browser on the already-running local server.
+- **Desktop 1440×900:**
+  - No LIVE FEED, and the layer bar sits inside the 68px banner on the right.
+  - Clicking WIND in the banner toggles the wind off and back on.
+  - The timeline measures 360×236.
+- **Tablet 768×1024:** the banner wraps the buttons onto its second row, and the chat pill sits below the banner.
+- **Phone 375×812:**
+  - Two-row banner (89px tall), with the buttons scrolling sideways.
+  - The chat pill sits below the banner, and the opened chat starts below the banner (top 97px).
+  - The timeline is 187px tall (was 193px).
+- **Landscape 812×375:** one 48px row, with the buttons scrolling (560px of buttons in 483px).
+- No horizontal page overflow at any size, and no new console errors. The 404 is the browser asking for a `favicon.ico` the site has never had.
+- **Not checked:** other browsers, the deployed site.
+
+**Decisions**
+- Moved the zoom controls along with the layer toggles: they were one bar, and splitting them would leave a lone floating zoom widget.
+- The placeholder nav links (Timeline/Datasets/About) still show on wide screens as before, and hide first when space runs out. They're candidates for removal until those pages exist.
+
+## 26. No underline on the selected tab; AI CHATBOT button moved into the top banner (2026-12-06) — Trenten
+
+**What I asked for**
+- Get rid of the line under the Explore tab when it's selected. Move the AI CHATBOT button into the top banner as well.
+
+**What changed**
+- Same branch as entry 25 (`nav-layers`, not yet committed), since it's the same banner work.
+- `src/css/style.css`:
+  - Removed `.links .on:after`, the glowing line under the selected nav tab. The selected tab is still shown by its brighter text colour.
+  - Removed the narrow-screen rules that turned the left panel into a floating chat pill; below 900px the left panel is simply hidden again.
+- **New `nav .aibtn` styles for the button in the banner:**
+  - compact (smaller avatar and label, pill shape);
+  - highlighted while the chat is open;
+  - on the first banner row when the banner wraps (≤860px);
+  - below 420px the avatar hides and the label shrinks so it fits next to the logo and the Explore/Weather links.
+- `index.html` — moved the AI CHATBOT button (`#openChat`) out of the left panel into the `<nav>` banner, after the layer/zoom group (right end). Dropped its subtitle and arrow, and kept the subtitle as a tooltip ("Ask about any date on the timeline").
+- `src/js/app.js` — the banner button now **toggles** the chat: a second click closes it, and it's highlighted (`.on`) while open. The chat's own × also clears the highlight.
+- `CLAUDE.md` — updated the narrow-screen note (no more chat pill; the button is in the banner at every size).
+
+**What I checked**
+- Claude's built-in browser on the already-running local server.
+- **Desktop 1440×900:**
+  - No underline under Explore (computed `::after` content is `none`).
+  - The button sits at the right end of the 68px banner.
+  - Click opens the chat (button highlighted, left panel hides), a second click closes it, and the chat's × closes it and clears the highlight.
+- **Tablet 768×1024:** the button is on the first banner row at the right, with the layer buttons on the second row.
+- **Phone 375×812:**
+  - Logo, Explore/Weather and the compact "AI CHATBOT" pill fit on row one (pill at x 272–363).
+  - Layer buttons on row two; banner 89px.
+  - The left panel stays hidden, and the chat opens below the banner.
+- **Landscape 812×375:** one 48px row with the button at the right end, and the layer group scrolling in the space between.
+- No horizontal overflow at any size, and no new console errors (the 404 is the missing `favicon.ico`).
+- **Not checked:** other browsers, the deployed site, 320px-wide phones.
+
+**Decisions**
+- Put the chat button at the far right of the banner, the usual place for a primary action. Made it a toggle, since in the banner it stays visible while the chat is open.
+
