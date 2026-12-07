@@ -1057,6 +1057,65 @@ async function searchEventsReply(q){
   currentEvent=top[0];showEventById(top[0].id);
   return `${caption}${evList(top)}I've jumped the globe and timeline to the first one.`;
 }
+/* ---------- the LLM's tool: search_events -> searchEvents() (log.md entry 21) ----------
+   api/chat.js offers Groq's model one tool over the NOAA records. The records live here in the
+   browser, so when the model calls it, the server hands the call back and we run it here. */
+const TOOL_TYPES={earthquake:"eq",volcano:"vo",tsunami:"ts"};
+function normCountry(c){
+  if(!c)return null;const n=normWords(c);
+  for(const [a,v] of Object.entries(COUNTRY_ALIASES))if(n===" "+a+" ")return v;
+  return [...new Set(EV.map(e=>e.country).filter(Boolean))].find(x=>normWords(x)===n)||c;
+}
+function toolRecord(e){ // compact, model-friendly view of one event (no internal fields)
+  const linked=[e.eq,e.vo,e.tsu].map(id=>EV_BY_ID.get(id)).filter(Boolean).map(x=>x.name);
+  const r={id:e.id,kind:EV_TYPES[e.t].label,name:e.name,date:evDate(e),place:e.place,country:e.country,lat:e.lat,lon:e.lon,
+    magnitude:e.mag,depth_km:e.depth,mmi:e.mmi,vei:e.vei,max_wave_m:e.wh,cause:e.cause,
+    deaths:evDeaths(e),injuries:e.injuries,missing:e.missing,damage:evDamage(e),homes_destroyed:e.houses,linked_events:linked.length?linked:undefined};
+  for(const k in r)if(r[k]==null)delete r[k];return r;
+}
+function runEventTool(args){
+  if(!EV.length)return {error:"NOAA records are still loading; answer without them and say so."};
+  const types=Array.isArray(args.types)?args.types.map(t=>TOOL_TYPES[t]).filter(Boolean):null;
+  const near=Number.isFinite(args.near_lat)&&Number.isFinite(args.near_lon)?{lat:args.near_lat,lon:args.near_lon,km:Math.min(5000,args.near_km||500)}:null;
+  const sort={deaths:"deaths",size:"size",date:"date",recent:"date"}[args.sort]||"sig";
+  const all=searchEvents({from:Number.isFinite(args.from_year)?args.from_year:-1e9,to:Number.isFinite(args.to_year)?args.to_year:1e9,
+    types:types&&types.length?types:null,country:normCountry(args.country),text:args.text||null,near,sort,limit:1e6});
+  if(args.sort==="recent")all.reverse();
+  const n=Math.max(1,Math.min(10,args.limit|0||6));
+  return {total_matches:all.length,returned:Math.min(n,all.length),
+    note:"Deaths/damage given as a range when NOAA only has an order of magnitude.",events:all.slice(0,n).map(toolRecord)};
+}
+// the model's text is untrusted: escape it, then allow only **bold** and line breaks
+const esc=s=>s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+const renderReply=s=>esc(s.trim()).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/\n/g,"<br>");
+// a question that reads like a list/lookup goes straight to the instant NOAA search; open-ended
+// ones ("how did…", "tell me about…") go to the model, which can still call the search as a tool
+const isListQuestion=(q,t)=>/\b(list|show|which|deadliest|biggest|largest|strongest|most explosive|earliest|oldest|latest|most recent|top|find|search)\b/.test(t)||q.trim().split(/\s+/).length<=4;
+
+async function askModel(q){
+  const steps=[],found=[];
+  const loc=chatLoc?{lat:chatLoc.lat,lon:chatLoc.lon}:{};
+  for(let round=0;round<=3;round++){
+    const res=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({
+      message:q,place:placeLabel(),...loc,date:ds(),history:chatHistory,steps})});
+    const data=await res.json().catch(()=>({}));
+    if(!res.ok)throw new Error(data.error||`HTTP ${res.status}`);
+    if(Array.isArray(data.toolCalls)&&data.toolCalls.length){
+      const results=data.toolCalls.map(tc=>{
+        let args={};try{args=JSON.parse(tc.arguments||"{}")}catch{}
+        const out=tc.name==="search_events"?runEventTool(args):{error:"unknown tool"};
+        for(const ev of out.events||[]){const e=EV_BY_ID.get(ev.id);if(e&&!found.includes(e))found.push(e)}
+        return {tool_call_id:tc.id,content:JSON.stringify(out)};
+      });
+      steps.push({tool_calls:data.toolCalls.map(tc=>({id:tc.id,function:{name:tc.name,arguments:tc.arguments}})),results});
+      continue;
+    }
+    if(!data.reply)throw new Error("empty reply");
+    return {reply:data.reply,found};
+  }
+  throw new Error("too many tool calls");
+}
+
 async function getAIResponse(q){
   const t=q.toLowerCase(),e=currentEvent;
   // deterministic intents about the NOAA event currently in view, if any
@@ -1067,28 +1126,30 @@ async function getAIResponse(q){
     if(e.t==="eq")return `Earthquakes happen when stress built up along a fault is suddenly released. This one was magnitude ${e.mag??"unknown"}${e.depth!=null?` at ${e.depth} km depth`:""}. NOAA's record doesn't go into the specific fault.`;
     return `Eruptions happen when magma pressure beneath ${e.volcano||"the volcano"} exceeds what the rock above can hold. NOAA's record has the impacts, not the trigger.`;
   }
+  // does the question clearly name a disaster type or a known volcano? (used by several rules below)
+  const f=EV.length?parseQuestion(q):{};
+  const disaster=!!(f.types||f.text);
   // deterministic intents about the clicked place (unrelated to NOAA events)
-  if(/\b(where|location)\b/.test(t)&&chatLoc)
+  if(!disaster&&/\b(where|location)\b/.test(t)&&chatLoc)
     return `It's at ${bold(placeLabel())} — ${Math.abs(chatLoc.lat).toFixed(1)}°${chatLoc.lat>=0?"N":"S"} ${Math.abs(chatLoc.lon).toFixed(1)}°${chatLoc.lon>=0?"E":"W"}.`;
-  if(/\b(weather|climate|temperature|forecast|wind|rain|storm)\b/.test(t))
+  // (not for disaster questions: "how did Krakatau affect the climate?" belongs to the model + NOAA records)
+  if(!disaster&&/\b(weather|climate|temperature|forecast|wind|rain|storm)\b/.test(t))
     return `I don't have live weather built into this chat, but the app does — open the <a href="weather.html" target="_blank" rel="noopener">Weather page</a> for current global conditions from NOAA/NASA.`;
-  // NOAA disaster search — only for questions that clearly name a disaster type or a known volcano
-  if(EV.length){
-    const f=parseQuestion(q);
-    if(f.types||f.text)return searchEventsReply(q);
-  }
-  // everything else: the real LLM (Groq), grounded only on the clicked place/date — see api/chat.js
+  // NOAA disaster search, instant and free — for list/lookup-style questions that clearly name a
+  // disaster type or a known volcano. Open-ended ones go to the model below, which can search too.
+  if(disaster&&isListQuestion(q,t))return searchEventsReply(q);
+  // everything else: the real LLM (Groq), grounded on the clicked place/date and, through its
+  // search_events tool, on the NOAA records — see api/chat.js
   try{
-    const res=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({
-      message:q,place:placeLabel(),date:ds(),history:chatHistory,
-    })});
-    const data=await res.json().catch(()=>({}));
-    if(!res.ok||!data.reply)return `Sorry — the AI service didn't answer${data.error?`: ${data.error}`:""}. Make sure GROQ_API_KEY is set in Vercel and the site's been redeployed since.`;
-    chatHistory.push({role:"user",content:q},{role:"assistant",content:data.reply});
+    const {reply,found}=await askModel(q);
+    chatHistory.push({role:"user",content:q},{role:"assistant",content:reply});
     if(chatHistory.length>20)chatHistory=chatHistory.slice(-20);
-    return data.reply;
-  }catch(e){
-    return "Sorry, I couldn't reach the AI service. Check your connection and try again.";
+    if(found.length)currentEvent=found[0];
+    return renderReply(reply)+(found.length?`<div class="mono" style="font-size:10px;color:#86aebd;margin-top:8px">FROM NOAA NCEI RECORDS</div>${evList(found.slice(0,5))}`:"");
+  }catch(err){
+    // AI unavailable (no key, rate limit, network): a disaster question can still be answered from the records
+    if(disaster)return `The AI service isn't available right now (${esc(err.message.replace(/.+$/,""))}), so here's what NOAA's records show. `+await searchEventsReply(q);
+    return `Sorry — the AI service didn't answer: ${esc(err.message.replace(/.+$/,""))}. If this keeps happening, check that GROQ_API_KEY is set in Vercel and the site's been redeployed since.`;
   }
 }
 $("form").onsubmit=e=>{e.preventDefault();const q=$("q").value.trim();if(!q)return;$("q").value="";ask(q)};

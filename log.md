@@ -549,3 +549,59 @@ GlobeProject is a website with an interactive globe that lets you view major eve
 
 **Decisions**
 - **Stopped guessing model names from public documentation and asked the user to check their account's actual Limits/model-access page instead** — the right fix after two wrong guesses (entries 16, 19) was to find account-specific ground truth, not try a third plausible-sounding model name.
+
+---
+
+## 21. Gave the Groq model a `search_events` tool over the NOAA records, so its disaster answers come from the data (2026-12-06) — Trenten
+
+**What I asked for**
+- After entries 17–20, the chat had two separate answer paths: an instant NOAA records search for list-style disaster questions, and the Groq model for everything else, answering only from its own training. Asked for the model to use `searchEvents()` as a tool (the plan since entry 17), so questions like "how did Krakatau affect the climate?" get figures from the actual records.
+
+**What changed**
+- New branch `ai-event-tools` from `main` (at e8b7136).
+- Checked Groq's docs first (tool-use, reasoning and gpt-oss-120b pages):
+  - gpt-oss-120b supports OpenAI-style `tools`, but no parallel tool calls on Groq.
+  - The assistant message with `tool_calls` must be sent back before the `role: "tool"` result.
+  - gpt-oss takes `reasoning_effort` low/medium/high, and `include_reasoning: false` drops the reasoning text.
+  - Groq's 1024 default for max tokens "may be too low" for reasoning models.
+- `api/chat.js`:
+  - Offers one tool, `search_events` (types, from/to year with BCE negative, country, text, near lat/lon/km, sort, limit).
+  - **The tool runs in the browser, not the function,** because the records (`src/data/events.js`) only exist there. When the model calls it, the function returns `{toolCalls}` instead of `{reply}`. The browser runs the search and POSTs again with `steps: [{tool_calls, results}]`.
+  - Up to 3 rounds per question. On the last allowed request the tool is no longer offered, so the model has to answer.
+  - The function rebuilds the steps itself, never trusting the browser's shape:
+    - only `search_events` calls are kept;
+    - tool results are capped at 8,000 characters;
+    - history is limited to user/assistant text, newest-first under a 6,000-character budget, so a browser can't inject a system message.
+  - The rate limit now counts questions, not tool round trips.
+  - The system prompt now includes the clicked place's coordinates and tells the model to call the tool for any specific disaster, take every date, magnitude, death and damage figure from the results, say when NOAA has no record, and keep its own background knowledge separate from the record figures.
+  - `max_tokens` 250 → `max_completion_tokens` 1024 (the reply length is still set by the prompt's "1–3 short sentences"), with `reasoning_effort: "low"` and `include_reasoning: false`.
+- `src/js/app.js`:
+  - `askModel()` runs the round-trip loop. `runEventTool()` maps the tool's arguments onto `searchEvents()` and returns compact records with `total_matches`. `toolRecord()` includes date, place, magnitude/VEI/wave height, deaths, damage and linked events.
+  - The reply is followed by a clickable "FROM NOAA NCEI RECORDS" list of the events the model actually looked up, and `currentEvent` is set to the first one.
+  - **The model's reply is now HTML-escaped** (`renderReply()`, which only allows `**bold**` and line breaks). Before this it went into `innerHTML` raw, so any HTML the model produced would have been rendered.
+  - **Routing change:** a disaster question goes straight to the instant NOAA list only if it reads like a list/lookup (`isListQuestion()`: list/show/which/deadliest/biggest/…, or 4 words or fewer). Open-ended disaster questions ("how", "tell me about…") go to the model, which can search the records itself. Disaster questions also skip the clicked-place "where" answer and the weather-page redirect, which caught "climate" in "how did Krakatau affect the climate?".
+  - **Fallback:** if the AI service fails (no key, rate limit, network), a disaster question is answered from the records instead of showing an error.
+- `CLAUDE.md` — updated the chat's two answer sources, the `api/chat.js` and `app.js` bullets (tool loop, escaping rule, routing), the model name (still said `llama-3.3-70b-versatile`), and how to test the function, since `npm start` can't run it.
+
+**What I checked**
+- **Server, offline:** a Node script loads `api/chat.js` with `fetch` stubbed to return canned Groq responses (no key or network). 17/17 checks pass:
+  - a tool call is handed back to the browser;
+  - model, reasoning parameters, tool definition and coordinates are sent;
+  - the tool round trip echoes the assistant `tool_calls` before the `tool` message;
+  - no tool is offered after 3 rounds, and 4 rounds, missing ids or a missing message get a 400 without calling Groq;
+  - client-sent system messages are dropped and tool results capped at 8,000;
+  - the 21st question in 10 minutes gets a 429, while tool round trips don't count;
+  - Groq error messages pass through.
+- **Browser, with `/api/chat` simulated** (stubbed `fetch` in the page, on `npm start`, at 1440×900):
+  - "deadliest earthquakes in Japan" still uses the instant list, with no model call.
+  - "How did Krakatau affect the climate?" made 2 requests; the browser ran `search_events({text:"Krakatau"})` → 13 matches, the 1883 VEI 6 eruption first with 36,417 deaths, and sent them back. The reply rendered with the clickable records list.
+  - An `<img onerror>` planted in the simulated reply showed as text and didn't run.
+  - A plain question ("capital of France") made one request with no tool.
+  - With the service "down": the disaster question fell back to the records, and a non-disaster question showed the error.
+- **Not checked:** a single real call to Groq. There's no `GROQ_API_KEY` on this machine and `serve.js` doesn't run `/api/chat`, so whether gpt-oss-120b on this account actually calls the tool sensibly, and how good its answers are, is untested until it runs on a Vercel preview or production. The fallback for "tell me about the 1906 San Francisco earthquake" listed 1906's biggest quakes (Chile first), because `parseQuestion()` only recognises volcano names, not cities. The model path handles that via the tool's `text` argument, but the fallback doesn't.
+
+**Decisions**
+- **The browser runs the tool; the function doesn't hold the data.** Loading the 2 MB `events.js` into the serverless function would also work, but it would duplicate the data in two places and slow cold starts. The extra round trip is small, and the function still controls what gets sent to Groq.
+- **List questions stay on the instant path.** They're free, immediate and can't be wrong about what's in the records. The model handles only questions that need explanation, which also saves Groq's free-tier quota.
+- **Up to 3 tool rounds** is enough for refine-and-retry (e.g. country, then a narrower text search) while bounding the cost of one question.
+
