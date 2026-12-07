@@ -5,6 +5,7 @@ import * as THREE from "three";
 import {LineSegments2} from "three/addons/lines/LineSegments2.js";
 import {LineSegmentsGeometry} from "three/addons/lines/LineSegmentsGeometry.js";
 import {LineMaterial} from "three/addons/lines/LineMaterial.js";
+import {findLatestRun,getField,sample,ARCHIVE_START} from "./weather/gfs.js"; // real wind (same code as the Weather page)
 /* =====================================================================
    PLACEHOLDER DATA — swap these functions for real datasets / APIs.
    ===================================================================== */
@@ -45,7 +46,8 @@ function stats(d){
 /* =====================================================================
    STATE
    ===================================================================== */
-const S={y:2018,m:6,d:14};
+// opens on today's (UTC) date, so the real NOAA wind (2021 onward) and the latest events show straight away
+const S=(()=>{const n=new Date();return {y:n.getUTCFullYear(),m:n.getUTCMonth()+1,d:n.getUTCDate()}})();
 const $=id=>document.getElementById(id);
 // new Date(y,...) silently adds 1900 to any y in [0,99], so build via setFullYear instead —
 // matters here since the timeline now reaches historical (even BCE, as negative y) dates.
@@ -370,34 +372,51 @@ function selectCity(c,fly=true){
 }
 function flyTo(lat,lon,zoom){view.tLat=clamp(view.z>1.5?lat:lat*0.85,-85,85);view.tLon=lon;if(zoom)view.tz=zoom;wclear()}
 
-/* ---------- synthetic wind field (PLACEHOLDER: swap for GFS u/v grids like earth) ---------- */
-let WU=new Float32Array(360*181),WV=new Float32Array(360*181);
-function buildWind(d){
-  const dayIdx=Math.floor(new Date(d.y,d.m-1,d.d)/864e5);
-  const vort=[];
-  for(let i=0;i<16;i++){
-    const h=k=>hash("v"+i+k+d.y);
-    const hemi=i%2?1:-1, lat0=hemi*(12+h("a")*50);
-    const drift=(Math.abs(lat0)<30?-4:5)*(0.6+h("s"));                    // trades drift west, mid-lats east
-    const lon0=((h("b")*360+dayIdx*drift)%360+540)%360-180;
-    const life=Math.sin((dayIdx/(5+h("l")*8)+h("p")*6.28));                // vortices grow and fade
-    vort.push({lat:lat0,lon:lon0,s:hemi*(10+h("c")*22)*Math.max(0,life),r:5+h("r")*9});
+/* ---------- real wind: NOAA GFS 10 m wind for the selected date (log.md entry 22) ----------
+   Same source and code as the Weather page (src/js/weather/gfs.js, checked against airport
+   observations). NOAA's public archive on AWS starts 1 Jan 2021 and the forecast reaches 16 days
+   ahead. Past days use the 12:00 UTC analysis, today uses the current hour, and future days use the
+   newest run's forecast for 12:00 UTC. Outside that range there's no real wind to show, so the
+   particles are hidden and the WIND button says why (no more made-up wind). */
+const WIND={u:null,v:null,label:"loading NOAA wind…",key:""};
+let windTimer=null,latestWindRun=null;
+const fmtUTC=t=>{const d=new Date(t);return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()} ${String(d.getUTCHours()).padStart(2,"0")}:00 UTC`};
+async function windSourceFor(d){
+  if(d.y<2021)return {none:"NOAA's public wind archive starts in 2021"};
+  const now=Date.now(),day=new Date(0);day.setUTCFullYear(d.y,d.m-1,d.d);day.setUTCHours(12,0,0,0);
+  const today=new Date(now),isToday=d.y===today.getUTCFullYear()&&d.m===today.getUTCMonth()+1&&d.d===today.getUTCDate();
+  const t=isToday?now:day.getTime();
+  if(t<ARCHIVE_START)return {none:"NOAA's public wind archive starts in 2021"};
+  if(!latestWindRun)latestWindRun=await findLatestRun("0p50");
+  const latest=latestWindRun.getTime();
+  if(t>=latest){ // today/future: forecast from the newest run (3-hourly steps on the 0.5° grid)
+    const fh=Math.round((t-latest)/108e5)*3;
+    if(fh>384)return {none:"beyond NOAA's 16-day forecast"};
+    return {run:latestWindRun,fh,label:`NOAA GFS forecast for ${fmtUTC(latest+fh*36e5)}`};
   }
-  for(let j=0;j<181;j++){const lat=90-j,phi=lat*D2R,cl=Math.max(Math.cos(phi),.05);
-    for(let i=0;i<360;i++){const lon=i-180;
-      let u=-8*Math.cos(6*phi)*Math.sqrt(cl)+1.5*Math.sin(dayIdx*.05+lon*D2R*3);
-      let v=2.2*Math.sin(lon*D2R*4+lat*D2R*2+dayIdx*.08)*cl;
-      for(const o of vort){let dx=((lon-o.lon+540)%360-180)*Math.cos(o.lat*D2R),dy=lat-o.lat;
-        const e=Math.exp(-(dx*dx+dy*dy)/(o.r*o.r));if(e<1e-3)continue;u+=-o.s*dy/o.r*e;v+=o.s*dx/o.r*e}
-      if(landAt(lat,lon)){u*=.65;v*=.65}
-      WU[j*360+i]=u;WV[j*360+i]=v}}
+  const run=new Date(Math.min(latest,Math.round(t/216e5)*216e5)); // nearest 6-hourly analysis
+  return {run,fh:0,label:`NOAA GFS analysis, ${fmtUTC(run.getTime())}`};
 }
-function windAt(lon,lat){
-  const x=(lon+180+360)%360,y=clamp(90-lat,0,179.999),x0=Math.floor(x),y0=Math.floor(y),fx=x-x0,fy=y-y0,x1=(x0+1)%360;
-  const i00=y0*360+x0,i10=y0*360+x1,i01=(y0+1)*360+x0,i11=(y0+1)*360+x1;
-  return [WU[i00]*(1-fx)*(1-fy)+WU[i10]*fx*(1-fy)+WU[i01]*(1-fx)*fy+WU[i11]*fx*fy,
-          WV[i00]*(1-fx)*(1-fy)+WV[i10]*fx*(1-fy)+WV[i01]*(1-fx)*fy+WV[i11]*fx*fy];
+function setWind(u,v,label){
+  WIND.u=u;WIND.v=v;WIND.label=label;wclear();P.n=0;
+  const b=document.querySelector('[data-layer="wind"]');
+  if(b){b.classList.toggle("nodata",!u);b.title=u?`Wind: ${label}`:`No wind shown: ${label}`}
+  if(probe&&!shownEvent)setProbe(probe.lon,probe.lat);
 }
+async function loadWind(){
+  const d={y:S.y,m:S.m,d:S.d},key=`${d.y}-${d.m}-${d.d}`;
+  if(key===WIND.key)return;WIND.key=key;
+  try{
+    const src=await windSourceFor(d);if(key!==WIND.key)return;
+    if(src.none){setWind(null,null,src.none);return}
+    const [u,v]=await Promise.all([getField(src.run,"0p50",src.fh,"UGRD","10 m above ground"),getField(src.run,"0p50",src.fh,"VGRD","10 m above ground")]);
+    if(key!==WIND.key)return;
+    setWind(u,v,src.label);
+  }catch(e){if(key!==WIND.key)return;console.warn("wind:",e);setWind(null,null,"couldn't load NOAA wind for this date");WIND.key=""}
+}
+// the timeline can change several times a second while playing: wait for it to settle before downloading
+function scheduleWind(){clearTimeout(windTimer);windTimer=setTimeout(loadWind,playing?800:250)}
+function windAt(lon,lat){return WIND.u?[sample(WIND.u,lon,lat),sample(WIND.v,lon,lat)]:[NaN,NaN]}
 /* particles live in screen space, like earth's animator */
 const MAXP=4500; const P={x:new Float32Array(MAXP),y:new Float32Array(MAXP),age:new Int16Array(MAXP),n:0};
 const WCOL=["rgba(70,170,230,.55)","rgba(95,216,255,.75)","rgba(160,235,255,.85)","rgba(235,250,255,.95)"];
@@ -416,6 +435,7 @@ function stepWind(){
   // fade old trails
   wctx.globalCompositeOperation="destination-in";wctx.fillStyle="rgba(0,0,0,.93)";wctx.fillRect(0,0,W,H);
   wctx.globalCompositeOperation="lighter";
+  if(!WIND.u)return; // no real wind for this date
   if(windPause>0){windPause--;return}
   const k=0.016/Math.pow(view.z,0.75), buckets=[new Path2D(),new Path2D(),new Path2D(),new Path2D()];
   for(let i=0;i<P.n;i++){
@@ -508,10 +528,10 @@ function setProbe(lon,lat){
   const land=landAt(lat,lon), li=lightAt(lat,lon), nc=nearestCity(lat,lon);
   $("probeCard").innerHTML=`<div class="pc-h mono"><span>${Math.abs(lat).toFixed(2)}°${lat>=0?"N":"S"} ${Math.abs(lon).toFixed(2)}°${lon>=0?"E":"W"}</span><button class="pc-x" onclick="clearProbe()">×</button></div>
    <div class="pc-r"><span class="mono">NEAREST CITY</span><b>${nc.city.name}</b><i>${fmt(nc.km)} km</i></div>
-   <div class="pc-r"><span class="mono">WIND</span><b>${sp.toFixed(0)} km/h</b><i>from ${dirName(from)} ${from.toFixed(0)}°</i></div>
+   ${sp===sp?`<div class="pc-r"><span class="mono">WIND</span><b>${sp.toFixed(0)} km/h</b><i>from ${dirName(from)} ${from.toFixed(0)}°</i></div>`:`<div class="pc-r"><span class="mono">WIND</span><b>—</b><i>${WIND.label}</i></div>`}
    <div class="pc-r"><span class="mono">SURFACE</span><b>${land?"Land":"Ocean"}</b></div>
    <div class="pc-r"><span class="mono">LIGHT IDX</span><b>${li.toFixed(2)}</b><div class="pc-bar"><i style="width:${li*100}%"></i></div></div>
-   <div class="pc-f mono">SAMPLE DATA · ${MONTHS[S.m-1]} ${S.d} ${S.y}</div>`;
+   <div class="pc-f mono">${WIND.u?`WIND: ${WIND.label.toUpperCase()} · `:""}LIGHT IDX: SAMPLE DATA</div>`;
   $("probe").style.display="block";
   showLocationInfo(lat,lon);
   setChatLocation(nc.city.name,lat,lon);
@@ -800,7 +820,7 @@ const yearEl=$("year"),monthEl=$("month"),dayEl=$("day");
 const hist=$("hist");
 // default range matches the "Modern" era card (1900-Today) below, so the dial and the era
 // strip agree from first load instead of the dial showing its own separate 1990-2026 default
-let yearMin=1900,yearMax=2026;
+let yearMin=1900,yearMax=new Date().getUTCFullYear(); // "Today" end of the Modern era (was fixed at 2026)
 function rebuildHist(min,max){
   hist.innerHTML="";
   const span=max-min,bars=Math.max(1,Math.min(span,40)),stepSize=Math.max(1,Math.round(span/bars));
@@ -841,7 +861,7 @@ const ERAS=[
    icon:'<svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8" ry="6"/><circle cx="9" cy="10.5" r=".8"/><circle cx="14.5" cy="9.5" r=".8"/><circle cx="15" cy="13.5" r=".8"/><circle cx="10" cy="14.5" r=".8"/></svg>'},
   {k:"INDUSTRIAL",range:"1700 – 1900",event:"Steam Engine Developed · c. 1769",ymin:1700,ymax:1900,anchor:1769,
    icon:'<svg viewBox="0 0 24 24"><path d="M3 20 H21 M5 20 V12 H19 V20 M8 12 V8 H10 V12 M13 12 V7 H15 V12 M5 15 H19 M3 9 L5.5 6.5"/></svg>'},
-  {k:"MODERN",range:"1900 – Today",event:"Moon Landing · 1969",ymin:1900,ymax:2026,anchor:1969,
+  {k:"MODERN",range:"1900 – Today",event:"Moon Landing · 1969",ymin:1900,ymax:new Date().getUTCFullYear(),anchor:1969,
    icon:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M4.5 10 H19.5 M4.5 14 H19.5 M12 5 C9 8 9 16 12 19 C15 16 15 8 12 5Z"/></svg>'},
 ];
 const erasRow=$("erasRow");
@@ -875,7 +895,7 @@ function update(){
   $("sRegions").textContent=fmt(st.regions);
   const de=$("sDelta");de.textContent=(st.delta>=0?"+":"")+st.delta.toFixed(0)+"%";de.classList.toggle("neg",st.delta<0);
   $("sPoints").textContent=st.points.toFixed(1)+"M";$("sCities").textContent=fmt(st.cities);$("sYears").textContent=`${yearStr(yearMin)}–${yearStr(yearMax)}`;
-  buildWind(S);G.growth=0.35+0.65*yearT(S.y+(S.m-1)/12);
+  scheduleWind();G.growth=0.35+0.65*yearT(S.y+(S.m-1)/12);
   // regions
   const vals=CITIES.map(c=>({c,v:lightIndex(c,S)})).sort((a,b)=>b.v-a.v).slice(0,5);
   const box=$("regions");

@@ -605,3 +605,57 @@ GlobeProject is a website with an interactive globe that lets you view major eve
 - **List questions stay on the instant path.** They're free, immediate and can't be wrong about what's in the records. The model handles only questions that need explanation, which also saves Groq's free-tier quota.
 - **Up to 3 tool rounds** is enough for refine-and-retry (e.g. country, then a narrower text search) while bounding the cost of one question.
 
+---
+
+## 22. Checked the weather data's accuracy, then replaced the Explore page's made-up wind with real NOAA GFS wind (2026-12-06) — Trenten
+
+**What I asked for**
+- Double-check that the data is accurately represented on the globe, especially the wind. Then, after the check found the Explore page's wind particles were still the original synthetic placeholder, replace them with real wind.
+
+**What I checked first (no code changes)**
+- **Weather page values vs reality.** I ran the site's own `gfs.js` + `grib2.js` against 47 low-elevation airports on every continent, compared with their METAR reports from aviationweather.gov for the same hour (GFS run 6 Dec 18Z +6 h vs observations around 7 Dec 01Z).
+  - RMS differences: sea-level pressure 0.9 hPa, 2 m temperature 2.2 °C, 10 m wind speed 1.8 m/s.
+  - Wind direction: median 17° off, with 19 of 24 airports with ≥ 8 kt winds within 45°.
+  - These are normal model-vs-single-station gaps.
+  - **Controls:** the same comparison with latitude flipped, longitude +180° or u/v swapped was 3–27× worse (pressure RMS ~20–25 hPa, direction errors ~80–95°), so the test would catch an orientation, wrap or sign bug.
+- **Shader placement.** With the snow-depth layer, NOAA's own land/sea boundary (missing values over sea) lines up with the Natural Earth coastlines around Newfoundland, with no visible half-cell shift.
+- **Particle physics.** I loaded the real `particles.js` with a fake globe and uniform test winds. u > 0 moves east, v > 0 moves north, negative values move west and south, and longitude steps scale by 1/cos(lat) (1.66× at 60°N vs 34°S), so ground speed is consistent. Particle on-screen speed is a visual scale; the readouts show real km/h.
+- **Event markers.** 12 well-known events (Krakatau, Vesuvius 79 CE, Tambora, St. Helens, Pinatubo, Tōhoku 2011, Chile 1960, Sumatra 2004, Haiti 2010, Turkey 2023, SF 1906, Nepal 2015) are within 0–1 km of published coordinates. Turkey (7 km) and SF 1906 (11 km) differ only because catalogues place the epicentre differently.
+- **Found:** the Explore page's wind (`buildWind()`) was still the synthetic placeholder from the original zip, generated from a hash of the date and not real weather. The light index, "Top regions" and the left-panel stats are placeholders too.
+
+**What changed**
+- Branch `real-wind-explore` from `main` (after PR #7 merged).
+- Probed NOAA's AWS bucket: the archive starts with the **2021-01-01** runs. Runs before **2021-03-22 12Z** are stored without the `atmos/` folder.
+- `src/js/weather/gfs.js`:
+  - `fileUrl()` picks the right folder for pre-2021-03-22 12Z runs.
+  - Exports `ARCHIVE_START`.
+- `src/js/app.js`:
+  - Removed `buildWind()` and the synthetic `WU`/`WV` grid.
+  - New `windSourceFor()` / `loadWind()` / `setWind()` / `windAt()` load real 10 m u/v from GFS 0.5° through the same `gfs.js` as the Weather page:
+    - past days → the 12:00 UTC analysis;
+    - today → the current hour;
+    - future days → the newest run's forecast (up to 16 days).
+  - Before 2021 or beyond the forecast, the particles stop and the WIND button gets struck through (`.nodata`), with the reason in its tooltip. It never falls back to made-up wind.
+  - Downloads are debounced (`scheduleWind()`, 250 ms, or 800 ms while playing) and cached per field, so playback doesn't fetch every day.
+  - The probe card shows real km/h and direction, or "—" plus the reason. Its footer now says what the wind source is and that the light index is still sample data.
+  - **The page now opens on today's UTC date** (was 14 Jun 2018, before the archive, so it would have opened with no wind). The Modern era and the dial's default end at the current year (were fixed at 2026).
+- `src/css/style.css` — `.lb.nodata`.
+- `index.html` — the era note now lists the wind source and says lights/stats are still sample data.
+- `CLAUDE.md` — the wind source and its rules.
+
+**What I checked**
+- In Claude's built-in browser at 1440×900, on a local server that was already running on 5173 (reused):
+  - Today → "NOAA GFS forecast for 7 Dec 2026 03:00 UTC".
+  - 8 Sep 2023 and 15 Feb 2021 (the old folder layout) → analyses load.
+  - 14 Jun 2018 and 1 Jan 1990 → wind hidden, with "NOAA's public wind archive starts in 2021".
+  - 5 days ahead → forecast.
+  - No console errors. Particles visibly flow on screen.
+- **The Explore page probe matches NOAA:** a click at 20.83°N 31.39°E showed 17 km/h from 11°, and recomputing from the same GFS field gave 16.9 km/h from 10.8°.
+- **Playback:** a 30-day jump back plus 3 s of daily playback made 6 GFS requests (2 loads), not one per day.
+- **Not checked:** mobile widths, other browsers, the Vercel deploy. Very long playback runs (e.g. 1 YEAR/TICK across 2021–2026) will show each settled date's wind only after a short pause, by design.
+
+**Decisions**
+- **Hide wind outside 2021 → +16 days rather than show anything made up.** Real historical wind before 2021 (e.g. ERA5 reanalysis, 1940 onward) would need data prepared ahead of time, which is left for later.
+- **Noon UTC for past days:** the Explore timeline has day precision, so one fixed analysis time per day keeps the wind stable as you scrub. Today uses the current hour, so it matches the Weather page's "now".
+- Kept the Explore page's 2D screen-space particle renderer (just fed real data). Moving it to the Weather page's GPU particles is a separate cleanup.
+

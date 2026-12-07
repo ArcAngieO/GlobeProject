@@ -226,3 +226,4 @@ input[type=range]:hover::-webkit-slider-thumb{box-shadow:0 0 16px var(--c),0 0 0
 .evi{display:block;width:100%;text-align:left;border:1px solid rgba(95,216,255,.16);border-radius:6px;padding:6px 8px;font-size:12px;color:#d6f3ff}
 .evi:hover{border-color:rgba(95,216,255,.5);background:rgba(95,216,255,.06)}
 .evi small{display:block;font-size:10px;color:#86aebd;margin-top:2px}
+.lb.nodata{opacity:.45;text-decoration:line-through} /* WIND with no real data for the selected date */

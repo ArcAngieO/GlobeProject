@@ -13,9 +13,13 @@ export const BUCKET="https://noaa-gfs-bdp-pds.s3.amazonaws.com";
 const pad=(n,w)=>String(n).padStart(w,"0");
 const ymd=d=>`${d.getUTCFullYear()}${pad(d.getUTCMonth()+1,2)}${pad(d.getUTCDate(),2)}`;
 
+// The bucket's archive starts at the 2021-01-01 00Z run. Runs before 2021-03-22 12Z sit one folder up
+// (gfs.YYYYMMDD/HH/ with no atmos/), checked against the bucket on 2026-12-06.
+export const ARCHIVE_START=Date.UTC(2021,0,1);
+const ATMOS_FOLDER_FROM=Date.UTC(2021,2,22,12);
 export function fileUrl(run,res,fh){
-  const hh=pad(run.getUTCHours(),2);
-  return `${BUCKET}/gfs.${ymd(run)}/${hh}/atmos/gfs.t${hh}z.pgrb2.${res}.f${pad(fh,3)}`;
+  const hh=pad(run.getUTCHours(),2),dir=run.getTime()<ATMOS_FOLDER_FROM?"":"atmos/";
+  return `${BUCKET}/gfs.${ymd(run)}/${hh}/${dir}gfs.t${hh}z.pgrb2.${res}.f${pad(fh,3)}`;
 }
 /** forecast hours that exist for a resolution */
 export function forecastHours(res){
