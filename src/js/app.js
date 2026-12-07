@@ -155,7 +155,7 @@ function layout(){
   updateScale();wclear();
 }
 function updateScale(){
-  Rcss=baseR*view.z;R=Rcss*QUALITY;buildRings(baseR);
+  Rcss=baseR*view.z;R=Rcss*QUALITY;
   // orthographic frustum sized so 1 scene unit (the globe radius) = Rcss CSS px: zoom is just this
   const hw=innerWidth/2/Rcss,hh=innerHeight/2/Rcss;
   camera.left=-hw;camera.right=hw;camera.top=hh;camera.bottom=-hh;camera.updateProjectionMatrix();
@@ -209,18 +209,17 @@ const bodyMat=new THREE.ShaderMaterial({
 });
 const body=new THREE.Mesh(new THREE.SphereGeometry(1,160,80),bodyMat);body.renderOrder=0;globe.add(body);
 
-/* ---------- atmosphere halo + scan band (screen-aligned, so not in the rotating group) ---------- */
+/* ---------- atmosphere halo (screen-aligned, so not in the rotating group) ---------- */
 const atmoMat=new THREE.ShaderMaterial({
-  uniforms:{uAtmo:{value:1},uBandY:{value:0},uBandH:{value:.2}},
+  uniforms:{uAtmo:{value:1}},
   vertexShader:`varying vec2 vP;void main(){vP=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-  fragmentShader:`uniform float uAtmo,uBandY,uBandH;varying vec2 vP;
+  fragmentShader:`uniform float uAtmo;varying vec2 vP;
     void main(){
       float d=length(vP);                       // in globe radii
       float r=d/1.18;if(r>1.)discard;
       float v=max(0.,.78-sqrt(max(0.,1.-r*r)));
-      float a=min(1.,pow(v,4.)*1.3)*uAtmo;
+      float a=min(1.,pow(v,4.)*1.3)*uAtmo*smoothstep(1.,.88,r); // fade out at the edge (it used to stop in a bright ring)
       vec3 c=vec3(51.,166.,255.)/255.*a;
-      if(d<1.){float t=1.-abs(vP.y-uBandY)/uBandH;if(t>0.){c+=vec3(26.,115.,180.)/255.*.22*t;a=max(a,.22*t);}}
       gl_FragColor=vec4(c,a);                   // premultiplied, added on top ("lighter")
     }`,
   transparent:true,depthTest:false,depthWrite:false,
@@ -234,12 +233,12 @@ const dotGeo=new THREE.BufferGeometry();
   dotGeo.setAttribute("position",new THREE.BufferAttribute(pos,3));
   dotGeo.setAttribute("aCoast",new THREE.BufferAttribute(PC,1));dotGeo.setAttribute("aLight",new THREE.BufferAttribute(PL,1));
   dotGeo.setAttribute("aLightS",new THREE.BufferAttribute(PLS,1));dotGeo.setAttribute("aSeed",new THREE.BufferAttribute(PS,1));}
-const dotUniforms={uGrowth:{value:.7},uTime:{value:0},uLights:{value:1},uBaseD:{value:2.5},uPR:{value:PR},uBandK:{value:1},uScan:{value:0},uAlpha:{value:1}};
+const dotUniforms={uGrowth:{value:.7},uTime:{value:0},uLights:{value:1},uBaseD:{value:2.5},uPR:{value:PR},uAlpha:{value:1}};
 function dotMaterial(lightsOnly){return new THREE.ShaderMaterial({
   defines:lightsOnly?{LIGHTS_ONLY:""}:{},
   uniforms:{...dotUniforms,uAlpha:{value:1}},
   vertexShader:`attribute float aCoast,aLight,aLightS,aSeed;
-    uniform float uGrowth,uTime,uLights,uBaseD,uPR,uBandK,uScan,uAlpha;varying vec3 vCol;
+    uniform float uGrowth,uTime,uLights,uBaseD,uPR,uAlpha;varying vec3 vCol;
     void main(){
       vec3 v=(modelMatrix*vec4(position,0.)).xyz;               // rotated unit vector: x,y on screen, z toward viewer
       float lit=(uLights>.5&&aLight>.03&&aSeed*.9<=uGrowth*1.05)?aLightS:0.;
@@ -253,9 +252,8 @@ function dotMaterial(lightsOnly){return new THREE.ShaderMaterial({
         #ifdef LIGHTS_ONLY
           float b=1.6*lit;
         #else
-          float b=.8+.8*aCoast+(lit>0.?2.2*lit*(.85+.15*sin(uTime*2.+aSeed*60.)):0.);
+          float b=.8+.8*aCoast+(lit>0.?2.2*lit*.85:0.); // steady city lights (they used to twinkle)
         #endif
-        float bd=v.y*uBandK-uScan;if(abs(bd)<.5)b*=1.+.9*exp(-bd*bd*40.);
         float m=min(1.,lit*1.4+aCoast*.3);
         float k=b*(.25+.75*pow(v.z,.6))*205./255.;
         vCol=vec3(.22+.53*m,.72+.23*m,1.)*k;
@@ -336,31 +334,18 @@ function syncHoverLines(){
   hoverCountryLine=hoverCountry?makeLine(segs(hoverCountry,1.002),MAT.hoverCountry,6):null;
 }
 
-/* ---------- stars & rings ---------- */
+/* ---------- stars ---------- */
 function drawStars(){
   const c=$("stars"),x=c.getContext("2d");c.width=innerWidth*devicePixelRatio;c.height=innerHeight*devicePixelRatio;
   for(let i=0;i<500;i++){const r=Math.random();x.fillStyle=`rgba(${r<.3?"170,200,255":"230,240,255"},${.15+Math.pow(Math.random(),3)*.7})`;
     x.beginPath();x.arc(Math.random()*c.width,Math.random()*c.height,(Math.random()<.95?.6:1.3)*devicePixelRatio,0,7);x.fill();}
-}
-function buildRings(R){
-  const svg=$("rings"),s=R*2.6;
-  if(svg.dataset.r==Math.round(R))return;svg.dataset.r=Math.round(R);
-  svg.setAttribute("width",s);svg.setAttribute("height",s);svg.setAttribute("viewBox",`${-s/2} ${-s/2} ${s} ${s}`);
-  let ticks="";for(let i=0;i<120;i++){const a=i/120*Math.PI*2,r1=R*1.055,r2=R*(i%10?1.075:1.09);ticks+=`<line x1="${Math.cos(a)*r1}" y1="${Math.sin(a)*r1}" x2="${Math.cos(a)*r2}" y2="${Math.sin(a)*r2}"/>`}
-  svg.innerHTML=`<defs><filter id="gl" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
-   <g filter="url(#gl)" fill="none" stroke="#7fe0ff">
-    <circle id="ringMain" r="${R*1.035}" stroke-width="2.2" opacity=".9"/>
-    <g class="spin" stroke-width="1.4" opacity=".55">${ticks}</g>
-    <g class="spin2"><circle r="${R*1.13}" stroke-width="1" opacity=".35" stroke-dasharray="${R*0.9} ${R*0.35} ${R*0.15} ${R*0.35}"/></g>
-    <circle r="${R*1.2}" stroke-width=".8" opacity=".15" stroke-dasharray="2 6"/>
-   </g>`;
 }
 
 /* ---------- city pings ---------- */
 const pingLayer=$("pings"); let selected=null;
 CITIES.forEach(c=>{
   const el=document.createElement("div");el.className="ping";
-  el.innerHTML=`<div class="pulse"></div><div class="ring"></div><div class="dot"></div><div class="tag mono"></div>`;
+  el.innerHTML=`<div class="ring"></div><div class="dot"></div><div class="tag mono"></div>`;
   el.onclick=e=>{e.stopPropagation();selectCity(c)};
   pingLayer.appendChild(el);c.el=el;c.v=vec(c.lat,c.lon);
 });
@@ -764,14 +749,12 @@ function renderGlobe(t){
   if(Z>7){requestHiRes();if(GEO["10m"])res="10m"}
   activeRes=res;
   const dotA=1-smoothstep(1.25,2.1,Z), htA=1-dotA;
-  const scan=Math.sin(t*0.35)*2.2, bandK=3.2/5.3;
-  // body, atmosphere, scan band
+  // body, atmosphere
   bodyMat.uniforms.uHt.value=htA;
   atmoMat.uniforms.uAtmo.value=R<Math.hypot(W,H)?1:0;
-  atmoMat.uniforms.uBandY.value=(scan/bandK)/Z;atmoMat.uniforms.uBandH.value=0.16/bandK/Z;
   // land dots at low zoom, lights-only dots over the vector map at high zoom
   dotUniforms.uGrowth.value=G.growth;dotUniforms.uTime.value=t;dotUniforms.uLights.value=LAYERS.lights?1:0;
-  dotUniforms.uBaseD.value=2.5*Math.max(1,Math.sqrt(Z))*clamp(baseR/320,.5,1); // smaller dots on a smaller (phone) globe, so they don't merge into a bright filldotUniforms.uBandK.value=bandK*Z;dotUniforms.uScan.value=scan;
+  dotUniforms.uBaseD.value=2.5*Math.max(1,Math.sqrt(Z))*clamp(baseR/320,.5,1); // smaller dots on a smaller (phone) globe, so they don't merge into a bright fill
   dots.visible=dotA>0.01;dots.material.uniforms.uAlpha.value=dotA;
   lightDots.visible=htA>0.01&&LAYERS.lights;lightDots.material.uniforms.uAlpha.value=htA;
   // graticule
@@ -822,8 +805,6 @@ function frame(now){
   renderGlobe(t);
   stepWind();
   // overlays that sit on top of the canvas
-  const rA=1-smoothstep(1.05,1.4,view.z);const rings=$("rings");rings.style.opacity=rA;
-  rings.style.transform=`translate(-50%,-50%) scale(${view.z})`;
   const showAll=view.z>3;
   for(const c of CITIES){
     const q=rot(c.v),x=innerWidth/2+q.x*Rcss,y=innerHeight/2-q.y*Rcss;

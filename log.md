@@ -724,3 +724,39 @@ GlobeProject is a website with an interactive globe that lets you view major eve
 - **Kept the chat button and hid the hero/stats on narrow screens:** those boxes are mostly sample data and the probe card shows the real location info; the chat was the important missing piece.
 - **Hid the year histogram and month/day tick labels on phones:** they're decoration; the sliders and labels still work, and the space goes to the globe.
 
+## 24. Calmer Explore page: removed the LAUNCH button and globe effects that don't show real information (2026-12-06) — Trenten
+
+**What I asked for**
+- Ease up the UI. Cut the LAUNCH button in the top right, and remove effects over the globe that don't represent concrete information, such as the extra panning circle in the background and the pulsing glow over the globe.
+
+**What changed**
+- Branch `calmer-ui` from `main` (after PR #9 merged).
+- `index.html` — removed the **LAUNCH** button (it did nothing) and the `<svg id="rings">` element.
+- `src/js/app.js`:
+  - **Rings:** removed `buildRings()` and its per-frame zoom/opacity code. That was the decorative SVG around the globe: a glowing circle, a spinning ring of 120 tick marks, a counter-rotating dashed circle and a dotted outer circle.
+  - **Scan band:** removed the horizontal glow that swept up and down over the globe (atmosphere shader), and the matching brightening of land dots inside it.
+  - **Twinkle:** city lights no longer flicker. They show at a steady brightness.
+  - **Pin pulse:** the 18 demo city pins no longer have the expanding "pulse" ring.
+  - **Atmosphere halo:** kept, but it now fades out at its edge. It used to stop in a bright hard ring at 1.18× the globe radius, which read as one more circle.
+- **Found and fixed:** in PR #9 (entry 23) I added a trailing `//` comment to the dot-size line, and it swallowed two statements on the same line. The scan band's uniforms stopped updating, which left a static bright stripe across the land dots on the live site since PR #9. Those uniforms are now removed entirely.
+- `src/css/style.css` — removed the `#rings` styles and spin animation, and the `.ping .pulse` element and its animation.
+
+**What I checked**
+- `node --check` on `app.js`.
+- In Claude's built-in browser on the already-running local server:
+  - At 1440×900, no LAUNCH button, no rings SVG and no pulse elements (18 pins still there).
+  - The halo fades smoothly, and real wind and all 9,124 events still load.
+  - With wind off, two frames 3 s apart differ only by the slow auto-rotation.
+  - The 375×812 phone layout is unchanged.
+- **Not checked:** other browsers, the deployed site.
+
+**Decisions**
+- **Kept** things that carry data or help you read the globe: the wind particles, event markers, coastlines/borders/grid, the halftone land fill, and the atmosphere halo, now static, as a cue for the globe's edge.
+- **Not touched, since they weren't mentioned and aren't on the globe itself:**
+  - the slow auto-rotation at overview zoom;
+  - the background grid and stars;
+  - the blinking LIVE FEED dot;
+  - the AI CHATBOT button's sheen and breathing avatar;
+  - the demo city pins (sample data for the light index).
+  Any of these can go the same way if wanted.
+

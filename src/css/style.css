@@ -16,20 +16,14 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 #globe.drag{cursor:grabbing}
 
 /* rings overlay */
-#rings{position:fixed;left:50%;top:50%;pointer-events:none;transform:translate(-50%,-50%);overflow:visible}
-#rings .spin{animation:spin 90s linear infinite;transform-origin:center}
-#rings .spin2{animation:spin 140s linear infinite reverse;transform-origin:center}
-@keyframes spin{to{transform:rotate(360deg)}}
 
 /* city pings */
 #pings{position:fixed;inset:0;pointer-events:none}
 .ping{position:absolute;width:0;height:0;pointer-events:auto;cursor:pointer;transition:opacity .2s}
 .ping .dot{position:absolute;width:9px;height:9px;border-radius:50%;background:#e8fbff;transform:translate(-50%,-50%);box-shadow:0 0 10px var(--c),0 0 22px var(--c)}
 .ping .ring{position:absolute;width:24px;height:24px;border-radius:50%;border:1.5px solid rgba(160,235,255,.8);transform:translate(-50%,-50%)}
-.ping .pulse{position:absolute;width:24px;height:24px;border-radius:50%;border:1px solid var(--c);transform:translate(-50%,-50%);animation:pulse 2.4s ease-out infinite}
-@keyframes pulse{from{width:12px;height:12px;opacity:1}to{width:54px;height:54px;opacity:0}}
 .ping.event .dot{background:#ffe0a8;box-shadow:0 0 12px #ffb347,0 0 28px #ff9d2e;width:12px;height:12px}
-.ping.event .ring,.ping.event .pulse{border-color:var(--amber)}
+.ping.event .ring{border-color:var(--amber)}
 .ping.event .ring{width:34px;height:34px}
 .ping.sel .ring{border-color:#fff;width:30px;height:30px}
 .tag{position:absolute;white-space:nowrap;font-size:10px;color:var(--c2);padding:4px 8px;border:1px solid rgba(95,216,255,.5);background:rgba(2,14,24,.8);border-radius:2px;pointer-events:none;transform:translate(26px,-50%);opacity:0;transition:opacity .2s}
@@ -175,7 +169,6 @@ input[type=range]:hover::-webkit-slider-thumb{box-shadow:0 0 16px var(--c),0 0 0
 @media (max-width:900px){.left,.coords{display:none}.chat{left:12px;right:12px;width:auto;bottom:auto;height:55vh}.time{left:12px;right:12px;width:auto;bottom:12px}.links{display:none}nav{padding:0 16px}}
 
 #wind{position:fixed;inset:0;pointer-events:none;mix-blend-mode:screen}
-#rings{transition:opacity .3s}
 .ping.all .tag{opacity:1}
 .probe{position:absolute;width:0;height:0;display:none;transition:opacity .2s;pointer-events:none}
 .pdot{position:absolute;width:14px;height:14px;border:2px solid #fff;border-radius:50%;transform:translate(-50%,-50%);box-shadow:0 0 12px var(--c)}
