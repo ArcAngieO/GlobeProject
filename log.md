@@ -659,3 +659,68 @@ GlobeProject is a website with an interactive globe that lets you view major eve
 - **Noon UTC for past days:** the Explore timeline has day precision, so one fixed analysis time per day keeps the wind stable as you scrub. Today uses the current hour, so it matches the Weather page's "now".
 - Kept the Explore page's 2D screen-space particle renderer (just fed real data). Moving it to the Weather page's GPU particles is a separate cleanup.
 
+## 23. Phones, tablets and landscape: both pages usable on narrow and short screens, plus pinch-to-zoom (2026-12-06) — Trenten
+
+**What I asked for**
+- Start working on phone and narrow-screen support.
+
+**What changed**
+- Branch `mobile-layout` from `main` (after PR #8 merged).
+- **Audit first** (Claude's built-in browser at 375×812 phone, 768×1024 tablet and 812×375 landscape phone).
+  - **Explore page, below 900px:**
+    - The old CSS hid the whole left panel, which held the only **AI CHATBOT** button, so the chat couldn't be opened.
+    - It also hid the nav links (no way to reach the Weather page) and the era strip.
+    - On a phone the layer bar was 503px wide on a 375px screen (WIND/LIGHTS/GRID off-screen).
+    - The globe was sized from the screen height, so it overflowed a portrait phone left and right.
+    - The timeline covered the bottom ~40% of the screen.
+  - **Weather page on a phone:** the layer list covered half the screen and the legend overlapped the time bar.
+  - **Landscape phone:** the Explore timeline covered almost the whole screen.
+  - **No touch zoom anywhere:** only the mouse wheel, double-click and +/− buttons.
+- `src/css/style.css` (Explore):
+  - **Below 900px:**
+    - The real nav links are back (placeholder links without an `href` stay hidden).
+    - The chat button is a floating pill under the layer bar. The rest of the left panel stays hidden, with `!important` because `showLocationInfo()` sets inline `display` on those elements.
+    - The era strip sits above the timeline, using `--timeH`.
+    - The chat opens full height.
+  - **Below 700px:**
+    - Shorter nav, with the non-functional LAUNCH button hidden.
+    - The layer bar scrolls sideways.
+    - Slimmer timeline: no year histogram or month/day tick rows, smaller date.
+  - **Height below 520px (landscape phones):** a compact timeline on the right, the era tab beside it, the chat pill bottom-left, and the chat as a side panel.
+  - Probe cards flip left/up near the right/bottom edge (`.probe.flipx` / `.flipy`).
+- `src/css/weather.css` + `weather.html` (Weather):
+  - **Below 700px:**
+    - The layer panel's header is now a button showing the current layer. The list is a collapsible menu that closes when you pick a layer.
+    - Compact legend top-right, slimmer time bar, wider probe card.
+  - **Height below 520px:** a side-by-side layout with the time bar on the right.
+  - Probe cards flip the same way as on Explore.
+- `src/js/app.js`:
+  - **Globe size:** the radius is capped at 46% of the screen width (portrait phones). Land-dot size scales with the globe radius so dots don't merge into a bright fill on small screens.
+  - **Pinch-to-zoom:** two fingers zoom toward their midpoint. If one finger lifts, dragging continues without a jump, and a pinch is never treated as a tap. Touch taps allow 10px of movement (mouse: 4px).
+  - **Safer input:** `setPointerCapture` is wrapped in `try`. It throws for a pointer the browser has already released, which aborted the handler.
+  - The timeline's height is exposed to CSS as `--timeH` (ResizeObserver), and probe cards flip near the edges.
+- `src/js/globe-core.js` (Weather) — the same width cap, pinch-zoom, tap tolerance and safe pointer capture.
+- `src/js/weather/main.js` — the collapsible-panel behaviour, the current-layer label, probe flip.
+
+**What I checked**
+- Claude's built-in browser with viewport emulation, on a local server that was already running on 5173 (reused).
+- **Phone 375×812, Explore:**
+  - No horizontal overflow; the layer bar scrolls; the Explore/Weather links show.
+  - The chat pill opens the chat full-screen with the input reachable.
+  - The era strip opens above the timeline, and the globe fits clear of the timeline.
+  - **Simulated two-finger touch pinch: 1.0× → 3.7×.** A one-finger touch drag rotated the globe (lon 30.97 → 44.42).
+  - A tap near the right edge opened the probe card flipped to x 118–318 (inside 375).
+  - Tapping no longer brings the left panel's location boxes over the globe (found and fixed during testing).
+- **Phone 375×812, Weather:** the collapsed menu and legend fit side by side; opening, then picking a layer, closes the menu and updates the label and legend. Pinch-zoomed, and the probe card flipped and stayed on screen.
+- **Tablet 768×1024** (both pages), **landscape 812×375** (both pages, after adding the short-screen rules), and **desktop 1440×900** (both pages, visually unchanged).
+- **Not checked:**
+  - **A real phone.** Emulation can't reproduce real touch behaviour, Safari's address bar resizing the viewport, notches, or iOS quirks.
+  - Pinch was tested with synthetic pointer events only.
+  - Very small phones (320px wide).
+  - The Vercel preview.
+
+**Decisions**
+- **CSS-first, no separate mobile page:** the same pages adapt at 900px (tablet), 700px (phone) and 520px tall (landscape), so features stay in one place.
+- **Kept the chat button and hid the hero/stats on narrow screens:** those boxes are mostly sample data and the probe card shows the real location info; the chat was the important missing piece.
+- **Hid the year histogram and month/day tick labels on phones:** they're decoration; the sliders and labels still work, and the space goes to the globe.
+

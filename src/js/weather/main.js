@@ -69,7 +69,12 @@ for(const l of LAYERS){
   const b=document.createElement("button");b.className="lb";b.textContent=l.label;b.dataset.id=l.id;
   b.onclick=()=>{S.layer=l;markLayer();load()};list.appendChild(b);
 }
-const markLayer=()=>list.querySelectorAll(".lb").forEach(b=>b.classList.toggle("on",b.dataset.id===S.layer.id));
+const markLayer=()=>{list.querySelectorAll(".lb").forEach(b=>b.classList.toggle("on",b.dataset.id===S.layer.id));$("panelCur").textContent=S.layer.label};
+// phones: the layer list is a collapsible menu (CSS hides it unless .open); picking a layer closes it
+const panel=$("panel"),narrow=()=>matchMedia("(max-width:700px)").matches;
+const setPanel=open=>{panel.classList.toggle("open",open);$("panelToggle").setAttribute("aria-expanded",open)};
+$("panelToggle").onclick=()=>{if(narrow())setPanel(!panel.classList.contains("open"))};
+list.addEventListener("click",e=>{if(e.target.closest(".lb")&&narrow())setPanel(false)});
 $("optParticles").onchange=e=>particles.setVisible(e.target.checked);
 $("optHD").onchange=e=>{const t=validDate().getTime();S.res=e.target.checked?"0p25":"0p50";S.hours=forecastHours(S.res);S.hi=nearestIndex(t);setupSlider();load()};
 
@@ -184,7 +189,9 @@ function refreshProbe(){
 }
 G.onClick(ll=>{probe=ll?{lon:ll[0],lat:ll[1]}:null;refreshProbe()});
 G.onFrame(()=>{if(!probe)return;const p=G.project(probe.lon,probe.lat),el=$("probe");
-  el.style.transform=`translate(${p.x}px,${p.y}px)`;el.style.opacity=p.z>0.05?1:0});
+  el.style.transform=`translate(${p.x}px,${p.y}px)`;el.style.opacity=p.z>0.05?1:0;
+  // keep the card on screen: flip it left / above the point near the right / bottom edge
+  el.classList.toggle("flipx",p.x>innerWidth-240);el.classList.toggle("flipy",p.y>innerHeight-document.querySelector(".timebar").offsetHeight-200)});
 G.onMove((e,ll)=>{
   if(!ll){$("readout").textContent="MOVE OVER THE GLOBE FOR VALUES · CLICK TO PIN";return}
   const val=valueAt(ll[0],ll[1]),w=windAt(ll[0],ll[1]);

@@ -55,7 +55,7 @@ export function createGlobe(canvas,opts={}){
   function resize(){
     W=innerWidth;H=innerHeight;renderer.setSize(W,H);
     for(const l of lineMats)l.resolution.set(W,H);
-    baseR=radiusFor(opts.distance??5.3);updateScale();
+    baseR=Math.min(radiusFor(opts.distance??5.3),W*0.46);updateScale(); // width cap: phones in portrait
   }
   function updateScale(){
     Rcss=baseR*view.z;const hw=W/2/Rcss,hh=H/2/Rcss;
@@ -90,23 +90,38 @@ export function createGlobe(canvas,opts={}){
     l.renderOrder=order;l.frustumCulled=false;globe.add(l);return l;
   }
 
-  /* ---- interaction: drag to rotate, wheel / double-click to zoom toward the cursor, click to pick ---- */
-  let drag=null,downAt=null;
-  const interacting=()=>!!drag||view.tLon!=null||Math.abs(view.tz-view.z)>0.002||Math.abs(view.vlon)+Math.abs(view.vlat)>0.01;
-  canvas.addEventListener("pointerdown",e=>{drag={x:e.clientX,y:e.clientY};downAt={x:e.clientX,y:e.clientY,t:performance.now()};
-    canvas.setPointerCapture(e.pointerId);canvas.classList.add("drag");view.tLon=view.tLat=null;view.vlon=view.vlat=0});
+  /* ---- interaction: drag to rotate, wheel / double-click / two-finger pinch to zoom, click or tap to pick ---- */
+  let drag=null,downAt=null,pinch=null;
+  const ptrs=new Map(); // every pointer currently down (touch: one finger drags, two pinch)
+  const pinchInfo=()=>{const [p,q]=[...ptrs.values()];return {d:Math.hypot(p.x-q.x,p.y-q.y),x:(p.x+q.x)/2,y:(p.y+q.y)/2}};
+  const interacting=()=>!!drag||!!pinch||view.tLon!=null||Math.abs(view.tz-view.z)>0.002||Math.abs(view.vlon)+Math.abs(view.vlat)>0.01;
+  canvas.addEventListener("pointerdown",e=>{
+    ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});try{canvas.setPointerCapture(e.pointerId)}catch{}
+    view.tLon=view.tLat=null;view.vlon=view.vlat=0;
+    if(ptrs.size===2){pinch=pinchInfo();drag=null;downAt=null;return}
+    if(ptrs.size>2)return;
+    drag={x:e.clientX,y:e.clientY};downAt={x:e.clientX,y:e.clientY,t:performance.now(),tol:e.pointerType==="touch"?10:4};canvas.classList.add("drag")});
   canvas.addEventListener("pointermove",e=>{
+    if(ptrs.has(e.pointerId))ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(pinch&&ptrs.size===2){const p=pinchInfo();if(pinch.d>10&&p.d>10)zoomBy(p.d/pinch.d,p.x,p.y);pinch=p;return}
     if(drag){const k=1/Rcss/D2R*0.9,dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag={x:e.clientX,y:e.clientY};
       view.lon-=dx*k;view.lat=clamp(view.lat+dy*k,-85,85);view.vlon=-dx*k;view.vlat=dy*k}
     for(const h of moveHooks)h(e,drag?null:pick(e.clientX,e.clientY));
   });
+  function pointerEnd(e){
+    ptrs.delete(e.pointerId);
+    if(pinch){if(ptrs.size<2)pinch=null;
+      if(ptrs.size===1){const p=[...ptrs.values()][0];drag={x:p.x,y:p.y}}else{drag=null;canvas.classList.remove("drag")} // keep dragging with the finger that's left
+      return}
+    drag=null;downAt=null;canvas.classList.remove("drag");
+  }
   canvas.addEventListener("pointerup",e=>{
-    if(downAt&&Math.hypot(e.clientX-downAt.x,e.clientY-downAt.y)<4&&performance.now()-downAt.t<400){
+    if(downAt&&!pinch&&Math.hypot(e.clientX-downAt.x,e.clientY-downAt.y)<downAt.tol&&performance.now()-downAt.t<400){
       view.vlon=view.vlat=0;const ll=pick(e.clientX,e.clientY);for(const h of clickHooks)h(ll,e);
     }
-    drag=null;downAt=null;canvas.classList.remove("drag");
+    pointerEnd(e);
   });
-  canvas.addEventListener("pointercancel",()=>{drag=null;canvas.classList.remove("drag")});
+  canvas.addEventListener("pointercancel",pointerEnd);
   canvas.addEventListener("pointerleave",e=>{for(const h of moveHooks)h(e,null)});
   function zoomBy(f,px,py){
     const nz=clamp(view.tz*f,ZMIN,ZMAX);
