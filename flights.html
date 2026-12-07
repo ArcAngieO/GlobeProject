@@ -28,9 +28,9 @@
 <section class="left" id="left">
  <div class="eyebrow mono">// LIVE AIR TRAFFIC</div>
  <h1>Planes in<br>the sky, <span>right<br>now.</span></h1>
- <p>Drag to rotate the globe. Shows real aircraft worldwide, from a live global snapshot refreshed every 15-20 minutes. Click one for its altitude, speed and heading.</p>
+ <p>Drag to rotate the globe. Shows real aircraft currently broadcasting ADS-B near the center of your view, from community ground receivers. Click one for its altitude, speed and heading.</p>
  <div class="stats" id="statsFlights">
-  <div class="stat"><small class="mono">AIRCRAFT WORLDWIDE</small><div><span id="stCount">—</span><em id="stCountSub"></em></div></div>
+  <div class="stat"><small class="mono">AIRCRAFT NEARBY</small><div><span id="stCount">—</span><em id="stCountSub"></em></div></div>
   <div class="stat"><small class="mono">FASTEST</small><div><span id="stFast">—</span><em id="stFastSub"></em></div></div>
   <div class="stat"><small class="mono">HIGHEST</small><div><span id="stHigh">—</span><em id="stHighSub"></em></div></div>
   <div class="stat"><small class="mono">LAST UPDATE</small><div id="stAge">—</div></div>
@@ -38,7 +38,7 @@
 </section>
 
 <div class="coords mono" id="coords">CAM LAT 0° LON 0°<br>DRAG TO ROTATE · SCROLL TO ZOOM · CLICK A PLANE</div>
-<div class="credit mono">Source: <a href="https://opensky-network.org" target="_blank" rel="noopener">The OpenSky Network</a> · non-commercial use</div>
+<div class="credit mono">LIVE ADS-B DATA: <a href="https://adsb.fi" target="_blank" rel="noopener">ADSB.FI</a> · PERSONAL/NON-COMMERCIAL USE</div>
 
 <script src="src/js/data.js"></script>
 <script src="src/vendor/d3.min.js"></script>

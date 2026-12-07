@@ -1,17 +1,26 @@
-// flights.html: live aircraft positions from OpenSky Network's free public /states/all feed (proxied
-// through api/flights.js, since OpenSky sends CORS headers locked to its own site). One request
-// returns every aircraft it's tracking worldwide (confirmed directly: ~5,800 at once), so the globe
-// shows traffic everywhere rather than one area at a time -- the trade-off (see log.md) is the
-// anonymous tier's daily request budget, so this only needs to refresh every 15-20 minutes, not live
-// to the second.
+// flights.html: live aircraft positions from adsb.fi's free public ADS-B feed (proxied through
+// api/flights.js, since adsb.fi itself sends no CORS headers for a browser to call it directly).
+//
+// Reverted here from OpenSky Network (log.md, 2026-12-07): OpenSky's /states/all does return the
+// whole world in one request, but it blocks requests from AWS and other cloud "hyperscaler" IP
+// ranges as an anti-abuse measure -- and Vercel's serverless functions run on AWS, so every request
+// failed in production (confirmed directly: the deployed function returned a clean error; the same
+// endpoint worked fine called from elsewhere). adsb.fi has no such block and is what's proven to work
+// from Vercel, so this is back to its point+radius query -- one area at a time, not everywhere.
+//
+// Efficiency, by design (log.md): one point+radius query (adsb.fi has no global/bounding-box
+// endpoint for public use), refetched only when the view has settled after moving more than a few
+// degrees or every POLL_MS regardless, paused while the tab isn't visible, and the server side
+// (api/flights.js) caches identical nearby queries for a few seconds so this never gets close to
+// adsb.fi's 1 request/second limit even with several people using the page at once.
 import {createGlobe, D2R} from "../globe-core.js";
 import {createEarthBody} from "../earth-body.js";
 import {fetchFlights} from "./api.js";
 
 const $ = id => document.getElementById(id);
 const fmt = n => n.toLocaleString("en-US");
-// aircraft fields come from OpenSky via our proxy -- untrusted, same as any external text inserted as
-// HTML elsewhere in the project (see app.js's renderReply()/esc())
+// aircraft fields come from broadcast ADS-B data via our proxy -- untrusted, same as any external
+// text inserted as HTML elsewhere in the project (see app.js's renderReply()/esc())
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 
 /* ---------- stars (same look as the Explore page) ---------- */
@@ -47,8 +56,10 @@ G.onFrame(() => {
 const SPIN_DEG_S = 1.2;
 G.onFrame(dt => { if (!G.interacting() && !selected && G.view.z < 1.3) G.view.lon += dt * SPIN_DEG_S; });
 
-/* ---------- live aircraft: fetch (worldwide, no location needed) + draw ---------- */
-const POLL_MS = 18 * 60 * 1000; // 18 min: inside the "every 15-20 min" the free tier's daily budget needs
+/* ---------- live aircraft: fetch + draw ---------- */
+const RADIUS_NM = 200;
+const POLL_MS = 20000;   // refetch at least this often while the tab is visible
+const MOVE_DEG = 5;      // re-center the query once the view has drifted this far
 const canvas = $("planes"), ctx = canvas.getContext("2d");
 function resizePlanes() {
   canvas.width = innerWidth * devicePixelRatio; canvas.height = innerHeight * devicePixelRatio;
@@ -62,7 +73,7 @@ async function refresh() {
   if (loading || document.hidden) return;
   loading = true;
   try {
-    const {t, list} = await fetchFlights();
+    const {t, list} = await fetchFlights(G.view.lat, G.view.lon, RADIUS_NM);
     aircraft = list; fetchedAt = t;
     if (selected) { selected = aircraft.find(a => a.hex === selected.hex) || null; renderCard(); }
     updateStats();
@@ -73,13 +84,27 @@ async function refresh() {
     loading = false;
   }
 }
+let refreshTimer = null;
+const scheduleRefresh = delay => { clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, delay); };
+
+// refetch when the view has moved since the last query -- checked only right as a drag/zoom/fly
+// *ends* (the falling edge of interacting()), not continuously, so the auto-spin above never triggers
+// a refetch on its own: only an actual user-driven move does, keeping the data-efficiency guarantee.
+let lastQueried = {lat: G.view.lat, lon: G.view.lon}, wasInteracting = false;
+G.onFrame(() => {
+  const now = G.interacting();
+  if (wasInteracting && !now) {
+    const d = Math.hypot(G.view.lat - lastQueried.lat, ((G.view.lon - lastQueried.lon + 540) % 360) - 180);
+    if (d > MOVE_DEG) { lastQueried = {lat: G.view.lat, lon: G.view.lon}; scheduleRefresh(700); }
+  }
+  wasInteracting = now;
+});
 setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
-// a fresh tab that's been hidden a while (e.g. a backgrounded browser tab) catches up once it's shown
-document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - fetchedAt > POLL_MS) refresh(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 
 function updateStats() {
   $("stCount").textContent = fmt(aircraft.length);
-  $("stCountSub").textContent = "live snapshot";
+  $("stCountSub").textContent = `within ${RADIUS_NM} nmi`;
   if (aircraft.length) {
     const fastest = aircraft.reduce((b, a) => (a.spd || 0) > (b.spd || 0) ? a : b);
     const altOf = a => a.alt === "ground" ? -1 : (a.alt ?? -1);
@@ -95,14 +120,12 @@ function updateStats() {
 }
 setInterval(() => {
   if (!fetchedAt) { $("stAge").textContent = "—"; return; }
-  const m = Math.floor((Date.now() - fetchedAt) / 60000), s = Math.round((Date.now() - fetchedAt) / 1000);
-  $("stAge").textContent = s < 60 ? `${s}s ago` : `${m}m ago`;
+  const s = Math.round((Date.now() - fetchedAt) / 1000);
+  $("stAge").textContent = s < 2 ? "just now" : `${s}s ago`;
 }, 1000);
 
 /* ---------- draw markers: an airplane silhouette (fuselage/wings/tail), rotated to heading,
-   coloured like FlightRadar24's own markers. With potentially thousands on screen at once (a
-   worldwide snapshot), overview zoom draws a cheap dot per plane instead of the full glyph -- same
-   level-of-detail idea earth-body.js already uses for the land dots vs. the halftone fill. ---------- */
+   coloured like FlightRadar24's own markers ---------- */
 function planeGlyph(ctx, s) {
   ctx.beginPath();
   ctx.moveTo(0, -s);
@@ -116,10 +139,8 @@ function planeGlyph(ctx, s) {
   ctx.lineTo(-s * .16, s * .05); ctx.lineTo(-s * .16, -s * .55);
   ctx.closePath();
 }
-const DETAIL_ZOOM = 2; // matches earth-body.js's own dot-cloud -> halftone-fill transition
 G.onFrame(() => {
   ctx.clearRect(0, 0, innerWidth, innerHeight);
-  const detailed = G.view.z > DETAIL_ZOOM;
   for (const a of aircraft) {
     const p = G.project(a.lon, a.lat);
     a._sx = p.x; a._sy = p.y; a._vis = p.z > 0.05;
@@ -127,15 +148,11 @@ G.onFrame(() => {
     const sel = selected && selected.hex === a.hex;
     ctx.save();
     ctx.translate(p.x, p.y);
-    if (detailed || sel) {
-      if (a.hdg != null) ctx.rotate(a.hdg * D2R);
-      planeGlyph(ctx, sel ? 15 : 12);
-      ctx.fillStyle = sel ? "#fff" : "#ffcc2b";
-      ctx.fill();
-      ctx.lineWidth = 1; ctx.strokeStyle = "rgba(20,20,10,.55)"; ctx.stroke();
-    } else {
-      ctx.beginPath(); ctx.arc(0, 0, 2, 0, Math.PI * 2); ctx.fillStyle = "#ffcc2b"; ctx.fill();
-    }
+    if (a.hdg != null) ctx.rotate(a.hdg * D2R);
+    planeGlyph(ctx, sel ? 15 : 12);
+    ctx.fillStyle = sel ? "#fff" : "#ffcc2b";
+    ctx.fill();
+    ctx.lineWidth = 1; ctx.strokeStyle = "rgba(20,20,10,.55)"; ctx.stroke();
     ctx.restore();
     if (sel) {
       ctx.strokeStyle = "rgba(255,255,255,.8)"; ctx.lineWidth = 1;
@@ -151,12 +168,12 @@ function renderCard() {
   const altTxt = a.alt === "ground" ? "On ground" : (a.alt != null ? `${fmt(a.alt)} ft` : "—");
   const spdTxt = a.spd != null ? `${Math.round(a.spd * 1.852)} km/h` : "—";
   const hdgTxt = a.hdg != null ? `${Math.round(a.hdg)}°` : "—";
-  $("probeCard").innerHTML = `<div class="pc-h"><span>${esc((a.call || "").trim() || a.hex.toUpperCase())}</span><button class="pc-x" id="pcX">×</button></div>
-    <div class="pc-t">${a.country ? esc(a.country) : "Aircraft"}</div>
+  $("probeCard").innerHTML = `<div class="pc-h"><span>${esc((a.call || "").trim() || a.reg || a.hex.toUpperCase())}</span><button class="pc-x" id="pcX">×</button></div>
+    <div class="pc-t">${esc(a.desc || a.type || "Aircraft")}${a.reg ? ` · ${esc(a.reg)}` : ""}</div>
     <div class="pc-r"><span class="mono">ALTITUDE</span><b>${altTxt}</b></div>
     <div class="pc-r"><span class="mono">SPEED</span><b>${spdTxt}</b></div>
     <div class="pc-r"><span class="mono">HEADING</span><b>${hdgTxt}</b></div>
-    <div class="pc-f">ICAO24 ${esc(a.hex.toUpperCase())} · <a href="https://opensky-network.org" target="_blank" rel="noopener">The OpenSky Network ↗</a></div>`;
+    <div class="pc-f">ICAO24 ${esc(a.hex.toUpperCase())} · <a href="https://globe.adsb.fi/?icao=${encodeURIComponent(a.hex)}" target="_blank" rel="noopener">adsb.fi ↗</a></div>`;
   $("pcX").onclick = () => { selected = null; $("probe").style.display = "none"; };
   $("probe").style.display = "block";
 }
