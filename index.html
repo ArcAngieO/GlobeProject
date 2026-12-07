@@ -19,7 +19,17 @@
 <nav>
  <div class="logo"><i></i>TERRA</div>
  <div class="links"><a class="on">Explore</a><a href="weather.html">Weather</a><a>Timeline</a><a>Datasets</a><a>About</a></div>
- <div class="navr"><span class="live mono"><b></b>LIVE FEED</span></div>
+ <div class="layers">
+  <button class="lb mono" data-layer="wind">〰 WIND</button>
+  <button class="lb mono" data-layer="lights">✦ LIGHTS</button>
+  <button class="lb mono" data-layer="grid"># GRID</button>
+  <button class="lb mono" data-layer="borders">⌗ BORDERS</button>
+  <button class="lb mono" data-layer="events" title="NOAA NCEI significant earthquakes, volcanic eruptions and tsunamis near the selected date">◆ EVENTS</button>
+  <span class="lsep"></span>
+  <button class="zb" id="zOut" title="Zoom out">−</button><span class="zl mono" id="zLbl">1.0×</span><button class="zb" id="zIn" title="Zoom in">+</button>
+  <button class="zb" id="zReset" title="Reset view">⟲</button>
+ </div>
+ <button class="aibtn" id="openChat" title="Ask about any date on the timeline"><span class="av"></span><b>AI CHATBOT</b></button>
 </nav>
 
 <section class="left" id="left">
@@ -45,11 +55,6 @@
   <div class="stat"><small class="mono">SURFACE</small><div id="locSurface">—</div></div>
   <div class="stat"><small class="mono">CONTINENT</small><div id="locContinent" style="font-size:16px">—</div></div>
  </div>
- <button class="aibtn" id="openChat">
-  <span class="av"></span>
-  <span><b>AI CHATBOT</b><small>Ask about any date on the timeline</small></span>
-  <span class="arr">→</span>
- </button>
 </section>
 
 <aside class="chat" id="chat">
@@ -74,16 +79,6 @@
 <div class="coords mono" id="coords">CAM LAT 0° LON 0°<br>DRAG TO ROTATE · SCROLL TO ZOOM · CLICK A CITY</div>
 
 
-<div class="layers">
- <button class="lb mono" data-layer="wind">〰 WIND</button>
- <button class="lb mono" data-layer="lights">✦ LIGHTS</button>
- <button class="lb mono" data-layer="grid"># GRID</button>
- <button class="lb mono" data-layer="borders">⌗ BORDERS</button>
- <button class="lb mono" data-layer="events" title="NOAA NCEI significant earthquakes, volcanic eruptions and tsunamis near the selected date">◆ EVENTS</button>
- <span class="lsep"></span>
- <button class="zb" id="zOut" title="Zoom out">−</button><span class="zl mono" id="zLbl">1.0×</span><button class="zb" id="zIn" title="Zoom in">+</button>
- <button class="zb" id="zReset" title="Reset view">⟲</button>
-</div>
 <section class="eras" id="eras">
  <button class="erasTab mono" id="erasTab">▲ HISTORICAL ERAS</button>
  <div class="erasWrap" id="erasWrap">

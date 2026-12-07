@@ -650,6 +650,8 @@ loadEvents();
 /* ---------- narrow screens: expose the timeline panel's height to CSS as --timeH ---------- */
 const timeH=()=>innerWidth<=900?document.querySelector(".time").offsetHeight+12:0; // full-width at the bottom there
 new ResizeObserver(()=>document.documentElement.style.setProperty("--timeH",document.querySelector(".time").offsetHeight+"px")).observe(document.querySelector(".time"));
+// the nav banner wraps to two rows on narrow screens (layer bar inside it): expose its height as --navH
+new ResizeObserver(()=>document.documentElement.style.setProperty("--navH",document.querySelector("nav").offsetHeight+"px")).observe(document.querySelector("nav"));
 
 /* ---------- interaction ---------- */
 let drag=null,lastMove=0,downAt=null;
@@ -1183,7 +1185,9 @@ function openChat(){chatOpen=true;$("chat").classList.add("open");$("left").clas
   const key=chatLoc?`${chatLoc.name}|${chatLoc.lat}|${chatLoc.lon}`:"";
   if(!msgs.children.length||key!==lastChatLocKey||lastChatDate!==ds())greet(msgs.children.length>0);}
 function closeChat(){chatOpen=false;$("chat").classList.remove("open");$("left").classList.remove("hide");$("coords").classList.remove("hide")}
-$("openChat").onclick=openChat;$("closeChat").onclick=closeChat;
+// the banner button toggles the chat and shows whether it's open
+$("openChat").onclick=()=>{chatOpen?closeChat():openChat();$("openChat").classList.toggle("on",chatOpen)};
+$("closeChat").onclick=()=>{closeChat();$("openChat").classList.remove("on")};
 let dateTimer=null;
 function onDateChange(){if(!chatOpen||playing)return;clearTimeout(dateTimer);dateTimer=setTimeout(()=>{if(lastChatDate!==ds())greet(true)},900)}
 
