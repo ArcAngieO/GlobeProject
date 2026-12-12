@@ -22,13 +22,18 @@
  <div class="layers">
   <button class="zb" id="zOut" title="Zoom out">−</button><span class="zl mono" id="zLbl">1.0×</span><button class="zb" id="zIn" title="Zoom in">+</button>
   <button class="zb" id="zReset" title="Reset view">⟲</button>
+  <button class="lb mono" id="drawArea" title="Drag a box on the globe to see aircraft only in that area">▭ DRAW AREA</button>
  </div>
 </nav>
 
+<div id="boxOverlay"></div>
+<div id="boxRect"></div>
+
 <section class="left" id="left">
- <div class="eyebrow mono">// LIVE AIR TRAFFIC</div>
+ <div class="eyebrow mono">// LIVE AIR TRAFFIC · BETA</div>
  <h1>Planes in<br>the sky, <span>right<br>now.</span></h1>
- <p>Drag to rotate the globe. Shows real aircraft currently broadcasting ADS-B near the center of your view, from community ground receivers. Click one for its altitude, speed and heading.</p>
+ <p>Drag to rotate the globe. Shows real aircraft currently broadcasting ADS-B near the center of your view, from community ground receivers. Click one for its altitude, speed and heading. Use DRAW AREA to query a specific region instead.</p>
+ <p>Coverage depends entirely on volunteers running ground receivers, so it isn't global: expect little or nothing over Russia, China and most of the ocean, since those governments restrict sharing civil aircraft data with outside networks like this one and few local feeders exist to begin with. This is true of every free ADS-B source, not just this one.</p>
  <div class="stats" id="statsFlights">
   <div class="stat"><small class="mono">AIRCRAFT NEARBY</small><div><span id="stCount">—</span><em id="stCountSub"></em></div></div>
   <div class="stat"><small class="mono">FASTEST</small><div><span id="stFast">—</span><em id="stFastSub"></em></div></div>
