@@ -8,14 +8,16 @@
 // endpoint worked fine called from elsewhere). adsb.fi has no such block and is what's proven to work
 // from Vercel, so this is back to its point+radius query -- one area at a time, not everywhere.
 //
-// Efficiency, by design (log.md): one point+radius query (adsb.fi has no global/bounding-box
-// endpoint for public use), refetched only when the view has settled after moving more than a few
-// degrees or every POLL_MS regardless, paused while the tab isn't visible, and the server side
-// (api/flights.js) caches identical nearby queries for a few seconds so this never gets close to
-// adsb.fi's 1 request/second limit even with several people using the page at once.
+// Efficiency, by design (log.md): adsb.fi has no global/bounding-box endpoint for public use, so
+// wider coverage is a ring of overlapping point+radius tiles around the view center, capped at
+// MAX_TILES and fired one at a time with a gap between them (see fetchFlightsTiles() in api.js) --
+// refetched only when the view has settled after moving more than a few degrees or every POLL_MS
+// regardless, paused while the tab isn't visible. The server side (api/flights.js) also caches
+// identical nearby queries for a few seconds, so this stays well under adsb.fi's 1 request/second
+// limit even with several people using the page at once.
 import {createGlobe, D2R} from "../globe-core.js";
 import {createEarthBody} from "../earth-body.js";
-import {fetchFlights} from "./api.js";
+import {fetchFlightsTiles} from "./api.js";
 
 const $ = id => document.getElementById(id);
 const fmt = n => n.toLocaleString("en-US");
@@ -60,6 +62,32 @@ G.onFrame(dt => { if (!G.interacting() && !selected && G.view.z < 1.3) G.view.lo
 const RADIUS_NM = 200;
 const POLL_MS = 20000;   // refetch at least this often while the tab is visible
 const MOVE_DEG = 5;      // re-center the query once the view has drifted this far
+const TILE_DEG = RADIUS_NM / 60;  // 1 nautical mile = 1 arcminute, exactly
+const MAX_TILES = 9;              // courtesy cap: more tiles = more adsb.fi round trips per refresh
+
+// adsb.fi's point+radius query only ever covers one RADIUS_NM circle. When the globe is zoomed out
+// far enough that the visible cap is bigger than that single circle, add a ring of overlapping
+// tiles around the view center so the extra screen area still shows real aircraft instead of empty
+// ocean. Still not "every plane on Earth at once" -- a full hemisphere would need far more than
+// MAX_TILES circles -- just wider coverage of whatever's actually on screen.
+function visibleRadiusDeg() {
+  const half = Math.min(G.width, G.height) / 2 / G.Rcss; // orthographic projection, same math as G.pick()
+  return Math.asin(Math.min(1, half)) / D2R;
+}
+function destPoint(lat, lon, distNm, bearingDeg) {
+  const R_NM = 3440.065, d = distNm / R_NM, brng = bearingDeg * D2R;
+  const la1 = lat * D2R, lo1 = lon * D2R;
+  const la2 = Math.asin(Math.sin(la1) * Math.cos(d) + Math.cos(la1) * Math.sin(d) * Math.cos(brng));
+  const lo2 = lo1 + Math.atan2(Math.sin(brng) * Math.sin(d) * Math.cos(la1), Math.cos(d) - Math.sin(la1) * Math.sin(la2));
+  return { lat: la2 / D2R, lon: ((lo2 / D2R + 540) % 360) - 180 };
+}
+function tilePoints(lat, lon) {
+  if (visibleRadiusDeg() <= TILE_DEG * 1.1) return [{lat, lon}]; // one tile already covers the view
+  const pts = [{lat, lon}], ringNm = RADIUS_NM * 1.7; // slight overlap so the ring has no gaps
+  for (let i = 0; i < MAX_TILES - 1; i++) pts.push(destPoint(lat, lon, ringNm, i * (360 / (MAX_TILES - 1))));
+  return pts;
+}
+
 const canvas = $("planes"), ctx = canvas.getContext("2d");
 function resizePlanes() {
   canvas.width = innerWidth * devicePixelRatio; canvas.height = innerHeight * devicePixelRatio;
@@ -67,14 +95,15 @@ function resizePlanes() {
 }
 resizePlanes(); addEventListener("resize", resizePlanes);
 
-let aircraft = [], fetchedAt = 0, loading = false, selected = null;
+let aircraft = [], fetchedAt = 0, loading = false, selected = null, tilesUsed = 1;
 
 async function refresh() {
   if (loading || document.hidden) return;
   loading = true;
   try {
-    const {t, list} = await fetchFlights(G.view.lat, G.view.lon, RADIUS_NM);
-    aircraft = list; fetchedAt = t;
+    const pts = tilePoints(G.view.lat, G.view.lon);
+    const {t, list} = await fetchFlightsTiles(pts, RADIUS_NM);
+    aircraft = list; fetchedAt = t; tilesUsed = pts.length;
     if (selected) { selected = aircraft.find(a => a.hex === selected.hex) || null; renderCard(); }
     updateStats();
   } catch (e) {
@@ -104,7 +133,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) refr
 
 function updateStats() {
   $("stCount").textContent = fmt(aircraft.length);
-  $("stCountSub").textContent = `within ${RADIUS_NM} nmi`;
+  $("stCountSub").textContent = tilesUsed > 1 ? `within ${tilesUsed} tiled areas` : `within ${RADIUS_NM} nmi`;
   if (aircraft.length) {
     const fastest = aircraft.reduce((b, a) => (a.spd || 0) > (b.spd || 0) ? a : b);
     const altOf = a => a.alt === "ground" ? -1 : (a.alt ?? -1);
