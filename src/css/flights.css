@@ -3,6 +3,14 @@
    canvas the plane markers are drawn on, and the data-credit line (the Weather page's own .credit,
    not otherwise in style.css). */
 #planes{position:fixed;inset:0;pointer-events:none;z-index:3}
+/* DRAW AREA: #boxOverlay only grabs pointer events while armed (.on, set from main.js), so it doesn't
+   block the globe's own drag-to-rotate the rest of the time. #boxRect is the live drag rectangle, shown
+   only while actually dragging (display toggled from main.js); the committed box itself is drawn as a
+   geo-anchored line on the globe (see setBoxOutline() in main.js), not as a screen-space div, so it
+   stays put on the right patch of Earth as the view rotates. */
+#boxOverlay{position:fixed;inset:0;z-index:4;pointer-events:none}
+#boxOverlay.on{pointer-events:auto;cursor:crosshair}
+#boxRect{position:fixed;display:none;border:1.5px dashed var(--c);background:rgba(95,216,255,.08);z-index:4;pointer-events:none}
 /* style.css's .logo rule was written for index.html's <div class="logo"> (no link styling to reset).
    flights.html uses <a class="logo"> instead (so it can link back to index.html), same as weather.html --
    without this reset it picks up the browser's default link/visited colour and underline. */

@@ -37,8 +37,11 @@ function drawStars() {
 }
 drawStars(); addEventListener("resize", drawStars);
 
-/* ---------- globe (central Europe: busy airspace, a good first view) ---------- */
-const G = createGlobe($("globe"), {lon: 8, lat: 48, zmax: 20});
+/* ---------- globe ---------- */
+// lat 15 (not a polar-ish 48) so the first view shows the globe's middle, like the Explore page's own
+// default (lat 12) -- lon 18 keeps Europe/North Africa, a reasonably busy airspace, in view regardless.
+// zmax raised from 20 to 55 so you can zoom in close enough to pick out individual nearby aircraft.
+const G = createGlobe($("globe"), {lon: 18, lat: 15, zmax: 55});
 // same "hologram" look as the Explore page (dotted land, body shader, atmosphere, graticule,
 // coastlines/borders) -- factored out of app.js into earth-body.js so this page gets the real
 // look instead of a plain lit sphere, without pulling in Explore's events/voyages/wind/timeline.
@@ -88,6 +91,48 @@ function tilePoints(lat, lon) {
   return pts;
 }
 
+/* ---------- DRAW AREA: query a user-picked region instead of the view center ----------
+   adsb.fi still only answers point+radius, so a drawn box becomes a grid of overlapping tiles
+   clipped to the box afterwards (tiles are circles, so they poke out past straight box edges).
+   MAX_BOX_TILES is higher than the view-center ring's MAX_TILES because this only fires once per
+   draw (and on the regular POLL_MS cadence after), not every time the view drifts. */
+const MAX_BOX_TILES = 16;
+let boxActive = null; // {minLat,maxLat,minLon,maxLon} or null
+let boxLine = null, boxMat = null;
+
+function boxTilePoints(b) {
+  const latSpan = Math.max(b.maxLat - b.minLat, 0.01), lonSpan = Math.max(b.maxLon - b.minLon, 0.01);
+  const cosLat = Math.max(0.2, Math.cos(((b.minLat + b.maxLat) / 2) * D2R)); // longitude degrees shrink away from the equator
+  let latStep = Math.max(TILE_DEG * 1.4, latSpan / 3), lonStep = Math.max(TILE_DEG * 1.4 / cosLat, lonSpan / 3);
+  let nLat = Math.max(1, Math.round(latSpan / latStep) + 1), nLon = Math.max(1, Math.round(lonSpan / lonStep) + 1);
+  while (nLat * nLon > MAX_BOX_TILES) { // grid's too fine for the courtesy cap -- spread tiles further apart
+    latStep *= 1.3; lonStep *= 1.3;
+    nLat = Math.max(1, Math.round(latSpan / latStep) + 1); nLon = Math.max(1, Math.round(lonSpan / lonStep) + 1);
+  }
+  const pts = [];
+  for (let i = 0; i < nLat; i++) {
+    const lat = nLat === 1 ? (b.minLat + b.maxLat) / 2 : b.minLat + (latSpan * i) / (nLat - 1);
+    for (let j = 0; j < nLon; j++) {
+      const lon = nLon === 1 ? (b.minLon + b.maxLon) / 2 : b.minLon + (lonSpan * j) / (nLon - 1);
+      pts.push({lat, lon});
+    }
+  }
+  const distNm = Math.min(250, Math.max(25, Math.max(latStep, lonStep * cosLat) * 60 * 0.75));
+  return {pts, distNm};
+}
+
+// draws the committed box as a line on the sphere itself (not a screen div), so it stays over the
+// right patch of Earth as the globe rotates -- same technique earth-body.js uses for coastlines.
+function setBoxOutline(b) {
+  if (boxLine) { G.globe.remove(boxLine); boxLine = null; }
+  if (!b) return;
+  if (!boxMat) boxMat = G.lineMaterial(0x5fd8ff, 2, {depthTest: false});
+  const ring = {type: "LineString", coordinates: [
+    [b.minLon, b.minLat], [b.maxLon, b.minLat], [b.maxLon, b.maxLat], [b.minLon, b.maxLat], [b.minLon, b.minLat],
+  ]};
+  boxLine = G.addLines(ring, boxMat, {order: 6});
+}
+
 const canvas = $("planes"), ctx = canvas.getContext("2d");
 function resizePlanes() {
   canvas.width = innerWidth * devicePixelRatio; canvas.height = innerHeight * devicePixelRatio;
@@ -101,8 +146,20 @@ async function refresh() {
   if (loading || document.hidden) return;
   loading = true;
   try {
-    const pts = tilePoints(G.view.lat, G.view.lon);
-    const {t, list} = await fetchFlightsTiles(pts, RADIUS_NM);
+    let list, t, pts;
+    if (boxActive) {
+      const tiled = boxTilePoints(boxActive);
+      pts = tiled.pts;
+      const res = await fetchFlightsTiles(pts, tiled.distNm);
+      t = res.t;
+      // tiles are circles poking out past the box's straight edges -- clip back down to the box itself
+      list = res.list.filter(a => a.lat >= boxActive.minLat && a.lat <= boxActive.maxLat
+        && a.lon >= boxActive.minLon && a.lon <= boxActive.maxLon);
+    } else {
+      pts = tilePoints(G.view.lat, G.view.lon);
+      const res = await fetchFlightsTiles(pts, RADIUS_NM);
+      t = res.t; list = res.list;
+    }
     aircraft = list; fetchedAt = t; tilesUsed = pts.length;
     if (selected) { selected = aircraft.find(a => a.hex === selected.hex) || null; renderCard(); }
     updateStats();
@@ -119,10 +176,12 @@ const scheduleRefresh = delay => { clearTimeout(refreshTimer); refreshTimer = se
 // refetch when the view has moved since the last query -- checked only right as a drag/zoom/fly
 // *ends* (the falling edge of interacting()), not continuously, so the auto-spin above never triggers
 // a refetch on its own: only an actual user-driven move does, keeping the data-efficiency guarantee.
+// Skipped while a box is active: that query is tied to the drawn region, not wherever the camera
+// happens to be looking, so just rotating to look at the box shouldn't trigger a re-query.
 let lastQueried = {lat: G.view.lat, lon: G.view.lon}, wasInteracting = false;
 G.onFrame(() => {
   const now = G.interacting();
-  if (wasInteracting && !now) {
+  if (wasInteracting && !now && !boxActive) {
     const d = Math.hypot(G.view.lat - lastQueried.lat, ((G.view.lon - lastQueried.lon + 540) % 360) - 180);
     if (d > MOVE_DEG) { lastQueried = {lat: G.view.lat, lon: G.view.lon}; scheduleRefresh(700); }
   }
@@ -133,7 +192,8 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) refr
 
 function updateStats() {
   $("stCount").textContent = fmt(aircraft.length);
-  $("stCountSub").textContent = tilesUsed > 1 ? `within ${tilesUsed} tiled areas` : `within ${RADIUS_NM} nmi`;
+  $("stCountSub").textContent = boxActive ? "in drawn area"
+    : tilesUsed > 1 ? `within ${tilesUsed} tiled areas` : `within ${RADIUS_NM} nmi`;
   if (aircraft.length) {
     const fastest = aircraft.reduce((b, a) => (a.spd || 0) > (b.spd || 0) ? a : b);
     const altOf = a => a.alt === "ground" ? -1 : (a.alt ?? -1);
@@ -221,5 +281,55 @@ G.onFrame(() => {
   el.style.transform = `translate(${p.x}px,${p.y}px)`;
   el.style.opacity = p.z > 0.05 ? 1 : 0;
 });
+
+/* ---------- DRAW AREA UI: arm the tool, drag a screen rectangle, convert it to a lat/lon box ---------- */
+const drawBtn = $("drawArea"), boxOverlay = $("boxOverlay"), boxRectEl = $("boxRect");
+let boxMode = false, boxStart = null;
+
+function setDrawBtn(text, on) { drawBtn.textContent = text; drawBtn.classList.toggle("on", on); }
+function armBox(on) {
+  boxMode = on; boxOverlay.classList.toggle("on", on);
+  setDrawBtn(on ? "▭ DRAG ON GLOBE…" : "▭ DRAW AREA", on);
+}
+function updateBoxRect(a, b) {
+  boxRectEl.style.left = `${Math.min(a.x, b.x)}px`; boxRectEl.style.top = `${Math.min(a.y, b.y)}px`;
+  boxRectEl.style.width = `${Math.abs(a.x - b.x)}px`; boxRectEl.style.height = `${Math.abs(a.y - b.y)}px`;
+}
+function clearBox() {
+  boxActive = null; setBoxOutline(null);
+  drawBtn.title = "Drag a box on the globe to see aircraft only in that area";
+  scheduleRefresh(0);
+}
+
+drawBtn.onclick = () => {
+  if (boxActive) { clearBox(); armBox(false); return; } // a box is showing -- clear it instead of drawing another
+  armBox(!boxMode);
+};
+boxOverlay.addEventListener("pointerdown", e => {
+  if (!boxMode) return;
+  boxStart = {x: e.clientX, y: e.clientY};
+  boxRectEl.style.display = "block"; updateBoxRect(boxStart, boxStart);
+});
+boxOverlay.addEventListener("pointermove", e => {
+  if (!boxMode || !boxStart) return;
+  updateBoxRect(boxStart, {x: e.clientX, y: e.clientY});
+});
+boxOverlay.addEventListener("pointerup", e => {
+  if (!boxMode || !boxStart) return;
+  const end = {x: e.clientX, y: e.clientY}, start = boxStart;
+  boxStart = null; boxRectEl.style.display = "none"; armBox(false);
+  if (Math.hypot(end.x - start.x, end.y - start.y) < 20) return; // too small to be a deliberate drag
+  // sample all four screen corners -- G.pick() returns null for any corner that lands off the sphere
+  const corners = [
+    G.pick(start.x, start.y), G.pick(end.x, start.y), G.pick(end.x, end.y), G.pick(start.x, end.y),
+  ].filter(Boolean);
+  if (corners.length < 2) return; // box was drawn almost entirely off the globe
+  const lats = corners.map(c => c[1]), lons = corners.map(c => c[0]);
+  boxActive = {minLat: Math.min(...lats), maxLat: Math.max(...lats), minLon: Math.min(...lons), maxLon: Math.max(...lons)};
+  setBoxOutline(boxActive);
+  drawBtn.title = "Clear the drawn area and go back to the view-center query";
+  scheduleRefresh(0);
+});
+addEventListener("keydown", e => { if (e.key === "Escape" && boxMode) { boxStart = null; boxRectEl.style.display = "none"; armBox(false); } });
 
 refresh();
