@@ -719,6 +719,53 @@ window.showVoyageById=(id,pointId="collision")=>{const o=VOY.find(x=>x.v.id===id
   S.y=d.y;S.m=d.m;S.d=d.d;update();const p=o.P[pointId];if(p){showVoyagePoint({o,p:{...p,_v:vec(p.lat,p.lon)}});flyTo(p.lat,p.lon,2.5)}};
 initVoyages();
 
+/* =====================================================================
+   TRADE ROUTES — src/data/traderoutes.js
+   Unlike VOYAGES/EVENTS, these are never a persistent toggleable layer:
+   they're drawn only when the chat is asked about one by name/keyword
+   (matchTradeRoute(), called from getAIResponse()) and cleared the next
+   time an unrelated question comes in. Schematic lines, not forensic
+   tracks -- see the file's own header comment for why.
+   ===================================================================== */
+const TR=[];let currentTradeRoute=null;
+// solid, not dashed: a dashed LineMaterial needs its dashSize/gapSize rescaled every frame as the
+// camera zooms (see voyMat.drift/planned in updateVoyages()), which this simpler, occasional-use
+// line doesn't have wired up -- a dash pattern without that would render at the wrong scale.
+const trMat=lineMat(0xffcf6b,1.8);trMat.opacity=.85;
+function initTradeRoutes(){
+  if(typeof TRADE_ROUTES==="undefined")return;
+  for(const r of TRADE_ROUTES){
+    const line=makeLine(segs({type:"LineString",coordinates:r.points.map(p=>[p.lon,p.lat])},1.002),trMat,6);
+    line.visible=false;
+    const pts=r.points.map(p=>({...p,_v:vec(p.lat,p.lon)}));
+    const g=new THREE.BufferGeometry(),pos=new Float32Array(pts.length*3),col=new Float32Array(pts.length*3),sz=new Float32Array(pts.length);
+    pts.forEach((p,i)=>{pos.set([p._v.x*1.004,p._v.y*1.004,p._v.z*1.004],i*3);col.set([1,.81,.42],i*3);sz[i]=8});
+    g.setAttribute("position",new THREE.BufferAttribute(pos,3));g.setAttribute("aCol",new THREE.BufferAttribute(col,3));g.setAttribute("aSize",new THREE.BufferAttribute(sz,1));
+    const markers=new THREE.Points(g,voyPointsShader());markers.renderOrder=7;markers.frustumCulled=false;markers.visible=false;globe.add(markers);
+    TR.push({r,line,markers,pts});
+  }
+}
+initTradeRoutes();
+function matchTradeRoute(text){
+  const t=normWords(text);
+  return TRADE_ROUTES.find(r=>r.keywords.some(k=>t.includes(normWords(k))));
+}
+function showTradeRoute(id){
+  for(const o of TR){const vis=o.r.id===id;o.line.visible=vis;o.markers.visible=vis}
+  currentTradeRoute=TRADE_ROUTES.find(r=>r.id===id)||null;needsRedraw=true;
+}
+function clearTradeRoute(){for(const o of TR){o.line.visible=false;o.markers.visible=false}currentTradeRoute=null;needsRedraw=true}
+function tradeRouteReply(r){
+  // flies to the midpoint of the route's points, a reasonable "show the whole thing" default
+  const lats=r.points.map(p=>p.lat),lons=r.points.map(p=>p.lon);
+  flyTo((Math.min(...lats)+Math.max(...lats))/2,(Math.min(...lons)+Math.max(...lons))/2,1.4);
+  showTradeRoute(r.id);
+  const stops=r.points.map(p=>`<div class="pc-r"><span class="mono">${esc(p.name.split(",")[0].toUpperCase())}</span></div>`).join("");
+  return `${bold(r.name)} — ${esc(r.period)}.<br><br>${esc(r.summary)}<br><br><i>${esc(r.note)}</i>`
+    +`<div class="pc-src mono" style="margin-top:10px">ROUTE SHOWN ON THE GLOBE</div>${stops}`
+    +`<div class="pc-src mono">SOURCES</div>${r.sources.map(s=>`<a class="pc-srcl" href="${s.url}" target="_blank" rel="noopener">${esc(s.title)} ↗</a>`).join("")}`;
+}
+
 /* ---------- narrow screens: expose the timeline panel's height to CSS as --timeH ---------- */
 const timeH=()=>innerWidth<=900?document.querySelector(".time").offsetHeight+12:0; // full-width at the bottom there
 new ResizeObserver(()=>document.documentElement.style.setProperty("--timeH",document.querySelector(".time").offsetHeight+"px")).observe(document.querySelector(".time"));
@@ -961,6 +1008,17 @@ function markEra(){
 }
 const erasTab=$("erasTab"),erasWrap=$("erasWrap");let erasOpen=false;
 erasTab.onclick=()=>{erasOpen=!erasOpen;erasWrap.classList.toggle("open",erasOpen);erasTab.textContent=(erasOpen?"▼":"▲")+" HISTORICAL ERAS"};
+// pinned "pull tab" buttons (see .sideTab in style.css) that slide a whole fixed-position panel off
+// past the right edge of the screen and back -- same open/close idea as erasTab/erasWrap, but for
+// panels anchored on the right instead of the bottom, so "collapse" means "gone, not just shorter."
+function sideTab(tabId,panelId,label){
+  const tab=$(tabId),panel=$(panelId);let open=true;
+  const setText=()=>tab.textContent=`${open?"▸":"◂"} ${label}`;
+  setText();
+  tab.onclick=()=>{open=!open;panel.classList.toggle("closed",!open);setText()};
+}
+sideTab("panelTab","panel","NOAA EVENTS");
+sideTab("timeTab","timePanel","TIMELINE");
 /* ---------- left-panel stats + "near this date" list: real numbers only (log.md entry 27) ---------- */
 function updateRealStats(){
   if(EV.length){
@@ -1289,6 +1347,11 @@ async function timeTravel(q){
 
 async function getAIResponse(q){
   if(/\btake me (?:back )?to\b/i.test(q))return timeTravel(q);
+  // named historical trade route (src/data/traderoutes.js): instant, hand-sourced, drawn on the
+  // globe -- never sent to the model, so it can't be redrawn with hallucinated waypoints
+  const tr=typeof TRADE_ROUTES!=="undefined"&&matchTradeRoute(q);
+  if(tr)return tradeRouteReply(tr);
+  if(currentTradeRoute)clearTradeRoute(); // a new, unrelated question: stop showing the old route
   const t=q.toLowerCase(),e=currentEvent;
   // deterministic intents about the NOAA event currently in view, if any
   if(e&&/\b(where|location)\b/.test(t)&&!/\b(quake|erupt|volcan|tsunami)/.test(t))
