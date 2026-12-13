@@ -1247,3 +1247,79 @@ Asked me to add a clear description of how the Flights tab gets its data to `log
 
 **What I checked**
 This entry is documentation of the existing, already-shipped pipeline (entries 30/33/34), not a new change — nothing new to verify beyond what those entries already recorded.
+
+## 40. "Take me to [a trade route]" now works; README polish (2026-12-12) — Angie
+
+**What I asked for**
+Said "take me to the spice trade" (and any other stored trade route) should trigger the trade-route display, same as just asking about it in chat. Also asked to polish the README, add Flights as a page bullet, and asked outright whether the npm setup steps are meant for the project's own developers or for visitors to the live site.
+
+**What changed**
+- **`src/js/app.js`'s `timeTravel()`** — `getAIResponse()`'s `/\btake me (?:back )?to\b/i` check routes straight to `timeTravel(q)` before ever reaching the trade-route check further down, so "take me to the spice trade" was falling through to the Groq model/place-lookup path instead. Added the same `matchTradeRoute()` check at the top of `timeTravel()` itself (mirroring `getAIResponse()`'s own), so a named route now short-circuits to `tradeRouteReply()` regardless of which of the two phrasings triggered it. Also added the matching `clearTradeRoute()` call for when `timeTravel()` *doesn't* match a route, so a previously-shown route doesn't linger if you then "take me to" somewhere unrelated — `getAIResponse()`'s main dispatch path already did this; `timeTravel()`'s didn't.
+- **`README.md`** — added **Flights** as a third page bullet (Beta, adsb.fi/volunteer-receiver sourcing, coverage caveat, DRAW AREA), mentioned voyages/trade routes under the Explore bullet since they're part of what's there to click/ask about now, and added an upfront line answering the "is the npm stuff for us or the website's visitors" question directly: visitors to the live Vercel link get a normal website, nothing to install; the setup section is only for working on the code locally. (The README already said this once at the very end, in the context of the local server specifically — left that line as-is and added the direct answer near the top instead, rather than removing either.)
+
+**What I checked**
+- `node --check` on `app.js`.
+- **Not checked in a browser this session** — no browser tool available. Whether "take me to the spice trade" actually reaches the new check and renders correctly (flies to the route, draws the line, shows the reply) is inferred from reading the code path, not from running it.
+
+**Decisions**
+- **Mirrored `getAIResponse()`'s trade-route handling exactly in `timeTravel()`, rather than restructuring `getAIResponse()` so `timeTravel()` falls through into it.** The two entry points (`getAIResponse()`'s main dispatch vs. its early `/take me to/` redirect) already duplicate some logic by design (both end up calling into the same underlying data), so adding one more matching check was simpler and lower-risk than changing the control flow between them.
+
+## 41. RANDOM DATE button: animated jump to a random date + place, opens the chat there (2026-12-12) — Angie
+
+**What I asked for**
+A button above the timeline that, when clicked, animates through random dates and a random city/country before landing on one, then opens the AI chat and takes you there.
+
+**What changed**
+- **`index.html`** — a new `.randomDate`-wrapped `#randomDateBtn` (a 🎲-labeled pill, same `.lb` look as the layer-bar buttons) plus an empty `#randomPreview` text span, placed right above `#timeDock`.
+- **`src/css/style.css`** — `.randomDate` is `position:fixed`, anchored off the same `right:40px` as `.timeDock` and positioned just above it using `calc(28px + var(--timeH,230px) + 14px)` — the same `--timeH` custom property `app.js` already tracks (the timeline's height isn't fixed, so a constant offset wouldn't stay flush against it). A `.spin` class spins the dice glyph (CSS `@keyframes`) while the button is mid-animation; hidden below 900px width, same reasoning as `#timeTab` (`.timeDock` stops being right-anchored there too).
+- **`src/js/app.js`** — `randomBtn.onclick` runs 16 ticks (~70ms apart) picking a random year (uniformly across `ERAS[0].ymin`..`ERAS[last].ymax`, i.e. the same 3000 BCE–today span the Historical Eras strip covers), month, day, and a random entry from the ~7,300-place `PLACES` dataset (the same one `nearestCity()` searches) each tick, updating just the big date readout (`#dateTxt`/`#dow`) and the preview text live — cosmetic only, not real camera/probe updates, since those would be instantly overwritten 15 more times. The *last* tick's values are the real ones: `jumpToTime()` (switches era and flies the camera, same function "take me to" and era clicks already use), `setProbe()` (the same probe card + chat-location set a real globe click makes), then `openChat()` (which itself decides whether to greet, based on whether the place/date actually changed) plus setting the nav button's `.on` class to match, since `openChat()` itself doesn't touch that.
+- `CLAUDE.md` wasn't touched this entry — can fold it in along with other app.js updates if useful later, but this is a fairly self-contained addition.
+
+**What I checked**
+- `node --check` on `app.js`; `npm start` served the updated `index.html` (`randomDate`/`randomDateBtn`/`randomPreview` all present) and `style.css` (`randomDate` rules present), both at `200`. Confirmed `src/data/places.js` (the dataset the button draws from) is already loaded in `index.html` and responds at `200`.
+- **Not checked in a browser this session** — no browser tool available. The animation's timing/feel, whether the dice glyph actually renders/spins as expected, and whether `jumpToTime()`+`setProbe()`+`openChat()` really do compose cleanly into "lands somewhere, chat opens, greets you there" all still need an actual click to confirm.
+
+**Decisions**
+- **Cosmetic-only ticks, real state only on the last one.** Running `jumpToTime`/`setProbe`/full location lookups on every one of 16 rapid ticks would fly the camera and hit `countryInfoAt()`/`stateInfoAt()`/wind lookups 16 times in about a second for a result that's discarded 15 times over — correct in principle but wasteful, so only the big date text and a plain label animate; the real jump happens once, at the end.
+- **Reused `ERAS`' own bounds and the existing `PLACES`/`jumpToTime`/`setProbe`/`openChat` functions rather than inventing a parallel "random place" dataset or jump path.** Keeps this feature's output consistent with every other way of landing somewhere in the app (era clicks, "take me to", a direct globe click) instead of a special case with its own rules.
+- **Hid the button below 900px**, matching the reasoning already applied to `#timeTab`/`.panelDock` at their own breakpoints — its position is computed off `.timeDock`'s desktop layout (`right:40px`), which no longer holds once `.timeDock` switches to a stretched `left`+`right` layout on narrow screens.
+
+## 42. Fixed RANDOM DATE's card "popping up then disappearing" (2026-12-12) — Angie
+
+**What I asked for**
+Reported that clicking RANDOM DATE sometimes shows the place card, then it disappears, and guessed it was related to earthquakes showing up.
+
+**Root cause, found by reading the actual code path rather than guessing**
+`setProbe()` (called with the random place) triggers `greet()` whenever the chat's open, and `greet()` always ends by calling `surfaceNearestEvent()` — a deliberate, pre-existing feature (CLAUDE.md: a "bridge into the event-search feature") that finds the most significant NOAA disaster within some window of the *currently selected date*, with no location filter at all, and calls `showEvent()` on it. `showEvent()` repoints the single shared `probe` marker/card at that disaster's coordinates — which can be anywhere on Earth, unrelated to where the camera actually flew. The per-frame render loop fades the probe to `opacity:0` whenever its position doesn't face the camera (`src/js/app.js:932`), so if that disaster's marker lands on the far side of the globe from wherever RANDOM DATE just flew to, the card renders invisible. The user's own guess was right: a nearby-in-*time* earthquake/eruption/tsunami record was silently stealing and re-hiding the probe, not an actual bug in the random jump itself. This already happens on any ordinary city click while the chat is open, in principle — RANDOM DATE just made it obvious, because the "reveal" and the "disappear" were so close together.
+
+**What changed**
+- **`src/js/app.js`'s `openChat()`** now `return`s `greet()`'s promise (previously fired-and-forgotten), so a caller that needs to know when `greet()` — and the `surfaceNearestEvent()` probe-hijack inside it — has actually finished can just await it, instead of guessing a delay.
+- **The RANDOM DATE click handler** now does `Promise.resolve(openChat()).then(()=>setProbe(place[2],place[1]))`: once `greet()` (and whatever it awaited) has fully settled, it calls `setProbe()` again for the same random place. Since `chatLoc` never changed in between (only the shared `probe`/card did), this doesn't trigger a second greeting — it just redraws the probe marker and card back onto the random place, so that's what's actually left on screen instead of an invisible, unrelated disaster marker.
+
+**What I checked**
+- `node --check` on `app.js`; `npm start` still serves `index.html` at `200`.
+- **Not checked in a browser this session** — no browser tool available. In particular, whether the restored card actually stays put (and doesn't itself get re-hijacked by some other async path I didn't trace) needs an actual click to confirm, especially when a random date+place really does land near a significant NOAA event in time.
+
+**Decisions**
+- **Fixed this locally in the RANDOM DATE handler, rather than changing `surfaceNearestEvent()`/`showEvent()`'s shared behavior.** The probe-hijack is a deliberate existing feature used by every other place/date change in the app (clicking a city, changing the date slider), not a bug in general — changing it there risked breaking that bridge-to-events feature everywhere else. Scoping the fix to "restore what RANDOM DATE specifically just showed you" fixes the reported symptom without touching code other flows depend on.
+- **Made `openChat()` return `greet()`'s promise instead of adding a fixed delay before re-asserting the probe.** A hardcoded timeout would have to guess at `typing(500)`-style delays inside `greet()`/`surfaceNearestEvent()`, and would break again if those delays ever change; awaiting the real promise can't drift out of sync with them.
+
+## 43. Entry 42's fix wasn't enough — the greet it needed to await could fire from a different call (2026-12-12) — Angie
+
+**What I asked for**
+Reported the card still popped up and disappeared after entry 42's fix.
+
+**What was actually wrong with entry 42's fix**
+It only awaited `openChat()`'s own `greet()` call. But `setProbe()` (called first, for the random place) already triggers a greet of its own, via `setChatLocation()` → `maybeGreet()`, **whenever the chat is already open from a previous spin** — and that call was never awaited or even captured, firing and forgetting its own `surfaceNearestEvent()` probe-hijack in the background. By the time `openChat()` ran right after, `lastChatLocKey`/`lastChatDate` had already been updated synchronously (a `greet()` call updates them before its first `await`, even though the function itself is still running), so `openChat()`'s own greet-check came back false — nothing left for entry 42's `Promise.resolve(openChat())` to actually wait on. So the fix worked on the very first spin of a page load (chat starts closed, so `openChat()` is genuinely the one that greets) but not on any later spin (chat's already open, so `setProbe()` is the one that greets, silently, out of reach of the code waiting on `openChat()`).
+
+**What changed**
+- **`src/js/app.js`**: `setProbe()`, `setChatLocation()`, and `maybeGreet()` now all `return` whatever they call next (previously fired it and dropped the result), so the actual `greet()` promise is reachable from the outside no matter which of the two paths (`setProbe()` because the chat was already open, or `openChat()` because it wasn't) ends up triggering it.
+- **The RANDOM DATE handler** now captures both — `const g1=setProbe(...)`, `const g2=openChat()` — and waits on `Promise.resolve(g1||g2)` (exactly one of the two is ever a real promise; the other is `undefined` because its own greet-check was false) before re-asserting the random place's probe/card.
+- Checked every other caller of these three functions (`src/js/app.js` lines 341, 808, and the nav toggle) still just calls them as plain statements and ignores the return value, so none of them are affected by the functions now returning something.
+
+**What I checked**
+- `node --check` on `app.js`; `npm start` still serves `index.html` at `200`.
+- **Not checked in a browser this session** — no browser tool available, same unresolved gap as entry 42. Given entry 42's fix looked right on paper and still didn't hold up once actually clicked, this one especially needs a real multi-spin test (not just the first click after a page load) before trusting it.
+
+**Decisions**
+- **Still scoped the fix to these three functions' return values, not a rewrite of the greet/probe system.** The actual defect was narrow (a dropped promise, not a design flaw) once traced through properly; widening the change would have meant touching more shared code for no added benefit.

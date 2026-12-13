@@ -142,6 +142,17 @@ h1 span{color:var(--c);text-shadow:0 0 22px rgba(95,216,255,.6)}
 .coords{position:fixed;left:56px;bottom:40px;font-size:10px;color:var(--dim);line-height:1.9;z-index:4;transition:opacity .3s}
 .coords.hide{opacity:0}
 
+/* random-date button, floating just above the timeline -- positioned off .timeDock's own right:40px
+   plus --timeH (the timeline's live height, tracked by app.js since .time's height depends on its
+   content, not a fixed value), so it stays just above the box regardless of how tall it is. */
+.randomDate{position:fixed;right:40px;bottom:calc(28px + var(--timeH,230px) + 14px);z-index:6;display:flex;align-items:center;gap:10px}
+#randomPreview{font-size:10px;color:var(--dim);letter-spacing:.08em;min-height:1em}
+#randomDateBtn .dice{display:inline-block}
+#randomDateBtn.spin .dice{animation:diceSpin .5s linear infinite}
+@keyframes diceSpin{from{transform:rotate(0)}to{transform:rotate(360deg)}}
+#randomDateBtn:disabled{opacity:.6;cursor:default}
+@media (max-width:900px){.randomDate{display:none}} /* .timeDock stops being right:40px-anchored below this width too */
+
 /* timeline -- same dock/tab split as .panelDock/.panel above */
 .timeDock{position:fixed;right:40px;bottom:28px;display:flex;align-items:stretch;z-index:5}
 .time{width:360px;flex:0 1 360px;border:1px solid rgba(95,216,255,.3);border-left:0;background:rgba(4,18,30,.75);border-radius:0 8px 8px 0;padding:12px 16px 12px;box-shadow:0 0 40px rgba(30,140,200,.12),inset 0 0 24px rgba(95,216,255,.05);backdrop-filter:blur(8px);overflow:hidden;transition:width .35s ease,padding .35s ease,opacity .3s}
