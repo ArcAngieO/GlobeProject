@@ -473,7 +473,7 @@ function renderProbeAt(lat,lon){
 }
 function setProbe(lon,lat){
   const nc=renderProbeAt(lat,lon);
-  setChatLocation(nc.city.name,lat,lon);
+  return setChatLocation(nc.city.name,lat,lon);
 }
 function clearProbe(){probe=null;shownEvent=null;shownVoyage=null;$("probe").style.display="none";hideLocationInfo()}
 window.clearProbe=clearProbe;
@@ -1096,7 +1096,7 @@ const bold=s=>`<b style="color:#fff">${s}</b>`;
 
 function setChatLocation(name,lat,lon){
   chatLoc={name,country:countryInfoAt(lat,lon)?.name||null,state:stateInfoAt(lat,lon)?.properties?.name||null,lat,lon};
-  if(chatOpen)maybeGreet();
+  if(chatOpen)return maybeGreet();
 }
 function placeLabel(){return chatLoc?(chatLoc.country?`${chatLoc.name}, ${chatLoc.country}`:chatLoc.name):null}
 
@@ -1141,7 +1141,7 @@ async function greet(isDateChange){
 }
 function maybeGreet(){
   const key=chatLoc?`${chatLoc.name}|${chatLoc.lat}|${chatLoc.lon}`:"";
-  if(key&&key!==lastChatLocKey)greet(false);
+  if(key&&key!==lastChatLocKey)return greet(false);
 }
 async function ask(text,fn){add(text,"user","YOU");await typing(500);if(fn){await fn()}else{add(await getAIResponse(text))}}
 async function more(){
@@ -1303,6 +1303,11 @@ async function resolveTimeTravel(text){
 }
 async function timeTravel(q){
   const rest=q.replace(/^.*?\btake me (?:back )?to\b\s*/i,"").trim()||q;
+  // named historical trade route (src/data/traderoutes.js), same instant/hand-sourced path as
+  // getAIResponse() uses -- "take me to the spice trade" should draw it just like asking about it would
+  const tr=typeof TRADE_ROUTES!=="undefined"&&matchTradeRoute(rest);
+  if(tr)return `Taking you to ${tradeRouteReply(tr)}`;
+  if(currentTradeRoute)clearTradeRoute(); // a different "take me to": stop showing the old route
   if(EV.length){
     const f=parseQuestion(rest);
     if(f.types||f.text){ // clearly a NOAA-tracked disaster/volcano: use the real record, never the model
@@ -1390,12 +1395,67 @@ async function getAIResponse(q){
 $("form").onsubmit=e=>{e.preventDefault();const q=$("q").value.trim();if(!q)return;$("q").value="";ask(q)};
 function openChat(){chatOpen=true;$("chat").classList.add("open");$("left").classList.add("hide");$("coords").classList.add("hide");
   const key=chatLoc?`${chatLoc.name}|${chatLoc.lat}|${chatLoc.lon}`:"";
-  if(!msgs.children.length||key!==lastChatLocKey||lastChatDate!==ds())greet(msgs.children.length>0);}
+  // returns greet()'s promise (or undefined if it didn't greet) so a caller that cares -- see
+  // the RANDOM DATE handler below -- can tell when surfaceNearestEvent()'s probe-hijack (next
+  // comment) is done, rather than guessing a delay
+  if(!msgs.children.length||key!==lastChatLocKey||lastChatDate!==ds())return greet(msgs.children.length>0);}
 function closeChat(){chatOpen=false;$("chat").classList.remove("open");$("left").classList.remove("hide");$("coords").classList.remove("hide")}
 // the banner button toggles the chat and shows whether it's open
 $("openChat").onclick=()=>{chatOpen?closeChat():openChat();$("openChat").classList.toggle("on",chatOpen)};
 $("closeChat").onclick=()=>{closeChat();$("openChat").classList.remove("on")};
 let dateTimer=null;
 function onDateChange(){if(!chatOpen||playing)return;clearTimeout(dateTimer);dateTimer=setTimeout(()=>{if(lastChatDate!==ds())greet(true)},900)}
+
+/* ---------- RANDOM DATE: an animated jump to a random date + place, then opens the chat there ----------
+   Picks from the same overall span the Historical Eras strip covers (ERAS[0].ymin..ERAS[last].ymax)
+   and the same ~7,300-place world dataset nearestCity() searches (src/data/places.js), so it can land
+   anywhere either of those already can. The rapid-fire preview is cosmetic (just the big date readout
+   and a text line, not real probe/camera updates every tick -- flying the camera or doing full location
+   lookups 16 times in ~1s would be wasted work for something that's about to be overwritten), landing on
+   whichever date/place the last tick drew; jumpToTime()/setProbe()/openChat() below are the same real
+   functions a manual "take me to" or a globe click would use, so the end state is no different from
+   getting there by hand. */
+const randomBtn=$("randomDateBtn"),randomPreview=$("randomPreview");let randomizing=false;
+randomBtn.onclick=()=>{
+  if(randomizing)return;randomizing=true;
+  randomBtn.disabled=true;randomBtn.classList.add("spin");
+  const ymin=ERAS[0].ymin,ymax=ERAS[ERAS.length-1].ymax;
+  let n=0;const TICKS=16;
+  const timer=setInterval(()=>{
+    n++;
+    const y=ymin+Math.floor(Math.random()*(ymax-ymin+1));
+    const m=1+Math.floor(Math.random()*12);
+    const d=1+Math.floor(Math.random()*dim(y,m));
+    const place=PLACES[Math.floor(Math.random()*PLACES.length)];
+    $("dateTxt").textContent=`${MONTHS_LONG[m-1]} ${d}, ${yearStr(y)}`;
+    $("dow").textContent=DOW[makeDate(y,m,d).getDay()];
+    randomPreview.textContent=place[0].toUpperCase();
+    if(n>=TICKS){
+      clearInterval(timer);
+      jumpToTime(place[1],place[2],y,m,d); // real jump: switches era if needed, sets the date, flies the camera
+      // setProbe() itself greets (and can trigger the probe-hijack described below) when the chat is
+      // *already* open -- it fires that off before openChat() ever runs, so the promise worth waiting
+      // on can come from either call, never both (whichever one finds the chat not-yet-greeted-for-
+      // this-place does it; see setChatLocation()/maybeGreet()/openChat(), all now return it instead
+      // of firing it and forgetting).
+      const g1=setProbe(place[2],place[1]); // same probe card + chat location a real click there would set
+      $("openChat").classList.add("on");
+      const g2=openChat();
+      // greet()'s own surfaceNearestEvent() (a deliberate feature elsewhere: "bridge" from wherever
+      // you are into a nearby NOAA disaster) finds the most significant event near the *date*, with
+      // no location filter, and re-points the shared probe marker at it -- often somewhere else on
+      // Earth entirely, where it renders invisible (off-screen/behind the globe) since the camera
+      // never flew there. That's what made the random place's own card "pop up and disappear": it
+      // was still showing, just silently swapped for an invisible one. Once whichever greet() above
+      // actually ran (and whatever it awaits) is done, re-assert the random place so that's what's
+      // actually left on screen; chatLoc is unchanged so this doesn't trigger a second greeting, just
+      // redraws the probe/card.
+      Promise.resolve(g1||g2).then(()=>setProbe(place[2],place[1]));
+      randomBtn.disabled=false;randomBtn.classList.remove("spin");
+      randomPreview.textContent="";
+      randomizing=false;
+    }
+  },70);
+};
 
 resize();update();requestAnimationFrame(frame);

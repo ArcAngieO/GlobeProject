@@ -5,9 +5,12 @@ Created by Angelina Christianson and Trenten Moore
 
 Live at: https://globe-project-sigma.vercel.app/ 
 
+Visitors to that link just get a normal website — nothing below to install. The setup steps in this README are only for working on the code yourself (cloning the repo and running it locally); they aren't something a visitor to the live site ever needs to do.
+
 Pages:
-- **Explore** (`index.html`): the event globe and timeline. Shows 9,000+ real significant earthquakes, volcanic eruptions and tsunamis from NOAA (4360 BCE to today) near the selected date. Click a marker for details, or ask the chat things like "deadliest earthquakes in Japan" or "eruptions in the 1800s". To refresh the event data, run `node scripts/fetch-ncei.js` and commit the updated `src/data/events.js`.
+- **Explore** (`index.html`): the event globe and timeline. Shows 9,000+ real significant earthquakes, volcanic eruptions and tsunamis from NOAA (4360 BCE to today) near the selected date, plus historical voyages (RMS Titanic, 1912) and a handful of well-known historical trade routes (Silk Road, Spice Trade, Trans-Saharan Trade Route). Click a marker for details, or ask the chat things like "deadliest earthquakes in Japan", "eruptions in the 1800s", or "tell me about the spice trade". To refresh the event data, run `node scripts/fetch-ncei.js` and commit the updated `src/data/events.js`.
 - **Weather** (`weather.html`): live global weather (wind at four heights, temperature, rain, clouds, pressure, humidity, snow, storm energy) from NOAA's GFS forecast model, up to 16 days ahead, plus NASA satellite imagery. Everything downloads straight from NOAA and NASA in your browser, so there's no server and no cost.
+- **Flights** (`flights.html`, **Beta**): live aircraft from adsb.fi's free public ADS-B feed — real planes currently broadcasting their position, from volunteers' own ground receivers (so coverage is only as good as where people are running one; expect gaps over Russia, China and most open ocean). Drag to look around, scroll to zoom in on a specific area, or use DRAW AREA to pick a region and see just the aircraft in it. Click a plane for its altitude, speed and heading.
 
 ## Running it on your laptop
 
