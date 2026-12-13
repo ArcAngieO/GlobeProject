@@ -1107,3 +1107,128 @@ Reported that flights had stopped showing up on the deployed site at all, after 
 - **Restored from git history rather than hand-reverting from memory.** The old `api/flights.js`/`api.js`/`flights.html` content came straight from the `38f515c` commit, so the restored version is exactly what already worked in production — not a close reconstruction that could reintroduce a subtle difference.
 - **Kept the plane-icon improvements, didn't revert everything.** The bigger airplane-silhouette icon was never connected to the outage (it's purely how `main.js` draws whatever `aircraft` array it has), so there was no reason to lose that work along with the broken data source.
 - **Didn't try to make OpenSky work around the block** (e.g., a different outbound route) in the same pass — that would be new infrastructure, not a fix, and the priority here was getting flights working again quickly. Worldwide coverage is still an open want; it would need a different data source or hosting approach, not a tweak to this one.
+
+## 33. Flights: tile adsb.fi queries for wider coverage, instead of one point+radius (2026-12-12) — Angie
+
+**What I asked for**
+Said the Flights tab only ever shows a small area and asked for a free way to show flights on the whole globe. Before building anything, asked me to look into whether OpenSky (entry 32's reverted attempt) or any other free source could cover the whole globe, and to explain the tradeoffs.
+
+**What I checked before building anything**
+- Re-confirmed entry 32's finding stands: `curl`'d OpenSky's `/api/states/all` directly and got a normal `200` with real data (so the endpoint itself still works) — but then checked whether calling it straight from the *browser* (skipping Vercel entirely) would dodge the AWS IP block, since that's a different path than entry 32 tried. It doesn't: the response headers show `Access-Control-Allow-Origin: https://opensky-network.org`, i.e. CORS only permits OpenSky's own site, so a browser on this project's domain is blocked regardless of which network it's on. Anonymous OpenSky access is also capped at 400 "credits"/day — not enough for a live page anyway.
+- Confirmed adsb.fi (and its siblings adsb.lol/airplanes.live) have no bounding-box or global endpoint at all — point+radius, capped at 250 nmi, is the only option, so "the whole globe" for free means *tiling* multiple such queries, not finding a single call that returns everything.
+
+**What changed**
+- **`src/js/flights/api.js`** — added `fetchFlightsTiles(points, dist)`: fires `fetchFlights()` for each point *sequentially*, not `Promise.all`, with a 150 ms gap between calls, then merges results by `hex` (tiles overlap on purpose, see below). Sequential-with-a-gap, not parallel, because `api/flights.js`'s upstream cache is per-Vercel-instance, not shared across concurrent invocations — simultaneous tiles could each miss the cache and each fire their own adsb.fi request at once, breaching its 1 request/second courtesy limit.
+- **`src/js/flights/main.js`** — added `tilePoints(lat,lon)`: computes the globe's actually-visible angular radius from the real orthographic-projection math already in `globe-core.js` (`G.Rcss`/`G.width`/`G.height`, the same relationship `G.pick()` uses — not a guessed threshold), and only adds a ring of up to `MAX_TILES=9` overlapping point+radius circles around the view center when that visible area is wider than one 200 nmi circle. `refresh()` now calls `fetchFlightsTiles()` with these points instead of a single `fetchFlights()`. Stats line now reads "within N tiled areas" when tiling kicked in.
+- `CLAUDE.md`'s Flights section wasn't touched this entry (left for the next pass, since more flights changes followed immediately — see entry 34).
+
+**What I checked**
+- `node --check` on both edited files.
+- `npm start` serves the updated `flights.html`/`main.js`/`api.js` at `200`.
+- **Not checked against real data this session** — `serve.js` doesn't run `/api/flights`, and there's no way to see real tiled aircraft locally; this needs a Vercel preview/production deploy to actually verify tiles don't have gaps or overlap-duplicate markers in practice.
+
+**Decisions**
+- **9-tile cap, not "however many it takes to cover the whole visible hemisphere."** A full hemisphere at 200 nmi/tile would need upward of 100 tiles — openly told the user this isn't "every plane on Earth at once," just meaningfully wider coverage of whatever's on screen, bounded so the shared adsb.fi proxy doesn't get hammered.
+- **Sequential tile fetching over parallel**, trading refresh speed for staying under adsb.fi's rate limit even when the server-side cache doesn't help (cold instances, concurrent invocations).
+
+## 34. Flights page: deeper zoom, default orientation, Beta label, coverage note, draw-a-box tool (2026-12-12) — Angie
+
+**What I asked for**
+Four things: let the globe zoom in further; the first view showed the globe's "top" (high latitude) compared to Explore's more equatorial default — wanted the middle instead; add "Beta" somewhere in the page's description; explain in the description why coverage skips places like Russia and China; and add a way to draw a box/area and see aircraft only in that area.
+
+**What changed**
+- **`src/js/flights/main.js`** — `createGlobe()`'s options: `zmax` raised 20 → 55 (deeper zoom); initial `lat` lowered 48 → 15 (keeping `lon:18`, close to Explore's own default `lat:12,lon:18`) so the opening view is the globe's equatorial middle, not a high-latitude top-down look.
+- **`flights.html`** — eyebrow line now reads "// LIVE AIR TRAFFIC · BETA". Added a second description paragraph explaining the coverage gaps (Russia, China, open ocean) come from sparse volunteer ground-receiver coverage and those governments restricting outward sharing of civil aircraft data — true of any free ADS-B source, not specific to adsb.fi.
+- **Draw-a-box tool, new:** a `▭ DRAW AREA` pill button in the nav layer bar arms a full-screen `#boxOverlay` (pointer-events only active while armed, so it doesn't block the globe's normal drag-to-rotate otherwise); dragging on it shows a live `#boxRect` CSS rectangle, and on release the four screen corners are converted to lat/lon via `G.pick()` (corners that land off the sphere are dropped) to get a bounding box. `main.js` added `boxTilePoints()` (same overlap-tiling idea as entry 33, but gridded to cover a rectangle instead of a ring around a center, capped at `MAX_BOX_TILES=16` since this only fires once per draw rather than on every view-drift) and clips the merged results back down to the box's straight edges (the tiles themselves are circles, so they poke out past it). The committed box is drawn as a line anchored to the sphere itself (`G.addLines`, reusing the same technique `earth-body.js` uses for coastlines) so it stays over the right patch of Earth as the globe rotates, not a screen-space overlay that would drift out of place. Clicking the button again while a box is active clears it and returns to the normal view-center query; Escape cancels an in-progress drag.
+- **`src/css/flights.css`** — styles for `#boxOverlay`/`#boxRect`.
+
+**What I checked**
+- `node --check` on `main.js`; `npm start` served the updated `flights.html` with the new markup (`grep`'d the response for `drawArea`/`boxOverlay`/`boxRect`/`BETA`, all present).
+- **Not checked in a browser this session** — no browser tool available. The box-draw interaction (corner picking, tile clipping, the geo-anchored outline) and the deeper zoom/new default orientation all still need an actual look to confirm they behave as intended; flagged this to the user directly rather than assuming it works.
+
+**Decisions**
+- **`zmax:55`** was a judgment call ("let me zoom in more," no specific number given) — picked high enough to clearly satisfy the ask without a specific target to hit.
+- **Box tool reuses entry 33's tiling machinery** (`fetchFlightsTiles`) rather than a separate code path, so there's one way adsb.fi gets queried in tiles, not two slightly different ones to maintain.
+
+## 35. "Near this date" panel collapse arrow; hand-curated trade routes in the AI chat (2026-12-12) — Angie
+
+**What I asked for**
+Two things: add a small arrow to the "Near this date / NOAA events" side panel so it can be collapsed out of the way, same idea as the Historical Eras tab at the bottom. And — after I was asked to answer the question first, which I did (see the conversation; summary: technically easy to draw a line on the globe, but only honest if the coordinates come from a real, sourced dataset like `voyages.js`, not from letting the Groq model invent waypoints for an arbitrary trade route on the fly) — build the sourced-dataset version: a small set of well-known historical trade routes that only appear on the globe when the AI chat is asked about one by name.
+
+**What changed**
+- **`index.html`/`src/css/style.css`/`src/js/app.js`** — the right-hand panel got a small round `▾`/`▸` tab (`#panelTab`) at its top-left edge, overlapping the border like `.zb`'s circular buttons. Clicking it collapses `#panelBody` (the list; the header stays visible so there's always something to click to reopen), mirroring `erasTab`/`erasWrap`'s open/close pattern but for a side panel instead of a bottom one.
+- **`src/data/traderoutes.js`, new file** — `const TRADE_ROUTES=[...]`, three routes: the Silk Road, the (Indian Ocean) Spice Trade, and the Trans-Saharan Trade Route. Modeled on `voyages.js`'s sourced/cited convention, but deliberately simpler: these are schematic lines through a handful of real, well-known hub cities (Chang'an, Samarkand, Baghdad… / the Banda Islands, Calicut, Venice… / Timbuktu, Gao, Fez…), not a forensic day-by-day track like the Titanic's — every route's `note` field says plainly that it's a schematic simplification, not a precise historical path, and every route cites real sources (Wikipedia articles for all three, plus a Met Museum essay for the trans-Saharan trade) that I confirmed actually exist by searching for them before writing them in, rather than assuming the URLs were right.
+- **`src/js/app.js`** — new "TRADE ROUTES" section (after the VOYAGES section, reusing its `lineMat`/`makeLine`/`segs`/`vec`/`voyPointsShader` helpers rather than duplicating them): draws each route as a solid line plus diamond-style point markers, all hidden until asked for. `matchTradeRoute(text)` checks a question's text against each route's keyword list; `getAIResponse()` now checks this *before* anything else (before even the NOAA-event intents), and if it matches, returns a reply built entirely from the curated data (name, period, summary, the caveat note, the list of stops, and the source links) — **never sent to the Groq model**, so it can't come back with invented waypoints. `showTradeRoute()` flies the camera to the route's bounding midpoint and reveals its line/markers; asking an unrelated question afterwards calls `clearTradeRoute()` so the line doesn't linger forever.
+- Used a solid line (not dashed) for the route, unlike `voyages.js`'s drift/planned legs — a dashed `LineMaterial` needs its dash/gap size rescaled every frame as the camera zooms (see `updateVoyages()`), which this simpler, occasional-use line doesn't have wired up, and skipping that would have made the dashes render at the wrong scale.
+
+**What I checked**
+- Searched for each cited Wikipedia/Met Museum URL before adding it as a source, rather than typing a guessed URL — all three resolved to the expected articles.
+- `node --check` on `app.js` and `traderoutes.js`; `npm start` served `index.html` with the new `panelTab`/`panelBody` markup and the new `traderoutes.js` script tag, both at `200`.
+- **Not checked in a browser this session** — no browser tool available. In particular, asking the chat something like "tell me about the spice trade" and confirming the line/markers actually appear, the camera flies to the right place, and the collapse arrow's `.panelBody` transition looks right, all still need an actual look.
+
+**Decisions**
+- **Only 3 routes, not an open-ended list.** Scoped to well-documented, uncontroversial ones (no routes needing more editorial judgment about disputed paths or dates) so each could be sourced honestly in one pass; more could be added the same way later.
+- **Per-point `certainty` labels (recorded/reconstructed/approximate) from `voyages.js` were deliberately dropped** in favor of one route-level caveat note. Every point here is really the same kind of fact (a real city's location standing in for a historical network that had no single path), so tagging each individually the way `voyages.js` does for genuinely different evidence qualities would have implied a false precision.
+- **Intercepts before the disaster-NOAA dispatch and the Groq model, not after.** A named trade-route question should win outright rather than risk falling through to the model (which has no retrieval step of its own for this) or into the disaster-keyword path by coincidence.
+
+## 36. Fixed the panel tab to actually hide off-screen (not just collapse); added one to the timeline (2026-12-12) — Angie
+
+**What I asked for**
+Said entry 35's "Near this date" collapse arrow wasn't what was wanted — it should hide the panel off to the right side of the screen, not just collapse its list in place. Also asked for the same kind of arrow on the timeline panel, also hiding to the right.
+
+**What changed**
+- **`index.html`** — `#panelTab` moved out of `<aside class="panel">` to be a sibling button right before it (so it's not carried off-screen along with the panel it controls); dropped the now-unneeded `#panelBody` wrapper from entry 35. Added `#timeTab`, a sibling of `<section class="time" id="timePanel">` (gave the section an id so JS can target it directly).
+- **`src/css/style.css`** — replaced entry 35's `.panelTab`/`.panelBody` (height-collapse) rules with a shared `.sideTab` class: both tabs are `position:fixed` at a constant spot on the screen's right edge (`#panelTab{top:126px}`, `#timeTab{bottom:150px}`), independent of the panel they control, so they stay put and clickable even while that panel is off-screen. `.panel.closed`/`.time.closed` now use `transform:translateX(calc(100% + 60px))` (the panel's own full border-box width, plus a buffer to clear the `right` gap it was offset by) plus `opacity:0;pointer-events:none` — the whole panel genuinely leaves the screen, not just its content collapsing in place.
+- **`src/js/app.js`** — replaced the old one-off `panelTab.onclick` handler with a small `sideTab(tabId, panelId)` helper (toggles `.closed` on the target panel, flips the tab's arrow between `▸`/`◂`), called once each for `panel` and `timePanel` — one implementation for both instead of two near-duplicates.
+- `CLAUDE.md` corrected to describe the actual (slide off-screen) behavior instead of entry 35's collapse description.
+
+**What I checked**
+- `node --check` on `app.js`; `npm start` served the updated `index.html` with `sideTab`/`panelTab`/`timeTab`/`timePanel` all present, at `200`.
+- **Not checked in a browser this session** — no browser tool available. In particular, whether the timeline really disappears fully past the viewport edge at `bottom:150px` positioning (not pixel-verified against the timeline's actual rendered height) and whether the tab's fixed vertical position still lines up sensibly against the panel/timeline at the narrower responsive breakpoints (≤900px, ≤700px, landscape phone) still need an actual look — I didn't add per-breakpoint tab repositioning, reasoning that a constant screen-edge position is simpler and close enough, but didn't verify that holds at every breakpoint.
+
+**Decisions**
+- **One shared `.sideTab`/`sideTab()` for both tabs, not two separate implementations.** They're functionally identical (fixed position, slide the target off past the right edge, flip an arrow) — the only difference is which element they control and where they sit.
+- **Didn't special-case the tab's position per responsive breakpoint.** `.panel` itself is already hidden below 1250px width regardless, and `.time` only moves to `left:12px;right:12px`-style layouts (no longer right-anchored) below 900px — a constant `right:8px` tab stays reasonable in both cases, but this is a judgment call made without the browser check above to confirm it actually looks right at those sizes.
+
+## 37. Pull tabs: moved to the top-left corner, restyled as labeled pills (2026-12-12) — Angie
+
+**What I asked for**
+Showed a screenshot marking the top-left corner of each box (red brackets) as where the arrows should actually sit, instead of entry 36's pinned circular buttons at the right edge. Suggested styling them as labeled tabs like the Historical Eras one at the bottom — moving "NOAA EVENTS" onto the panel's tab, and asked what I thought about the timeline's tab also just saying "TIMELINE".
+
+**What changed**
+- **`index.html`** — the panel's `<h3>` dropped its "NOAA EVENTS" span (now lives on the tab instead); both tab buttons now start empty and get their arrow+label text from JS, instead of a static glyph in the markup.
+- **`src/css/style.css`** — rewrote `.sideTab` from a circular icon button into a labeled pill matching `.erasTab`'s own look (same font/padding/border/`border-radius:8px 8px 0 0`/blur), repositioned to each panel's top-left corner: `#panelTab{right:328px;top:88px}` (computed from `.panel`'s own `right:48px;top:110px;width:300px`, so it sits just left of and slightly overlapping the panel's top edge) and `#timeTab{right:380px;bottom:calc(28px + var(--timeH,230px) - 20px)}` (`.time` is bottom-anchored with a height that varies with content, so this uses the `--timeH` custom property `app.js` already tracks via `ResizeObserver`, rather than a guessed fixed height).
+- **`src/js/app.js`** — `sideTab()` now takes a `label` argument and sets the tab's text to `"▸ " + label` / `"◂ " + label` itself (`sideTab("panelTab","panel","NOAA EVENTS")`, `sideTab("timeTab","timePanel","TIMELINE")`), rather than the caller/markup hardcoding a bare arrow.
+- Kept "TIMELINE" in both places (the tab and the box's own existing `◷ TIMELINE` header) per the user's own suggestion, rather than removing the one inside the box — the duplication was proposed as acceptable, not something to engineer around.
+- `CLAUDE.md` updated to describe the current tab styling/positioning.
+
+**What I checked**
+- `node --check` on `app.js`; `npm start` served the updated `index.html` (`panelTab`/`timeTab` now render empty in the raw HTML, populated by JS; "NOAA EVENTS" no longer appears in the panel's own markup) at `200`.
+- **Not checked in a browser this session** — no browser tool available. The exact top-left overlap/positioning (`right:328px;top:88px` etc.) was computed from the panels' own known fixed CSS values, not measured against an actual render, so whether it visually lines up the way the screenshot's red brackets intended still needs a real look.
+
+**Decisions**
+- **Computed the tabs' fixed-pixel positions from each panel's own known CSS values, rather than eyeballing a placement** — precise but still unverified without a real render, same caveat as entry 36.
+- **Left the timeline's internal "TIMELINE" label alone** rather than restructuring its header row to remove the duplicate, since the user's own phrasing treated the repetition as fine, and removing it would have meant adjusting the `.hd` flex row for a benefit nobody asked for.
+
+## 38. Pull tabs rebuilt as genuinely-attached vertical tabs, not separately-positioned ones (2026-12-12) — Angie
+
+**What I asked for**
+Showed screenshots of the Historical Eras tab (attached flush to its box, moving/sizing with it) as the reference, and said the panel/timeline tabs should look like that instead — sideways (rotated) text, and physically part of the box, not computed to merely line up with it.
+
+**What changed**
+- **Root structural fix:** entries 36–37's tabs were separately `position:fixed` elements with hand-computed coordinates meant to visually line up with their panel — correct in principle but fragile, and not what "attached" really means. Rebuilt so each tab and its panel share one fixed-position wrapper (new `#panelDock`/`#timeDock` in `index.html`, `.panelDock`/`.timeDock` in `style.css`): a plain flex row (`align-items:stretch`) with the tab first and the panel/timeline second, flush borders on the touching sides (`border-right:0` on the tab, `border-left:0` on the panel, matching radii only on the outer corners) so they render as one continuous shape, the same way `.erasTab` is flush with `.erasWrap` — just rotated 90°, since these panels are anchored to the screen's right edge instead of centered along the bottom.
+- **Collapse mechanism changed from a `transform:translateX` slide to a `width` transition** on `.panel`/`.time` themselves (`.closed{width:0;flex-basis:0;padding:0;opacity:0}`). Because the tab now lives in the same unmoving dock rather than being independently positioned, it was no longer possible (or necessary) to also keep it out of a sliding transform — collapsing the panel's width achieves the same "it's gone" effect while the tab, right next to it in the same flex row, never moves at all.
+- **Tab text is now actually sideways**, via CSS `writing-mode:vertical-rl` (not a `rotate()` transform, which would also rotate the tab's own box/border oddly) — reads top-to-bottom, matching the request.
+- `#timeTab` is now hidden below 900px width (`src/css/style.css`'s existing 900px breakpoint), where `.time` switches from a fixed-width right-anchored box to one stretched between `left`/`right` — rather than work out animating a width transition against a moving `auto` target, the toggle is just unavailable there, consistent with `.panelDock` already being hidden entirely below 1250px.
+- Found and removed a leftover duplicate `@media (max-width:1250px){.panel{display:none}}` rule from before this dock restructuring (superseded by the new `.panelDock{display:none}` version) while in the area.
+- `src/js/app.js`'s `sideTab()` helper itself didn't need to change — it already only toggles `.closed` on the panel and updates the tab's text, both of which still work identically against the new markup.
+- `CLAUDE.md` updated to describe the dock/flex structure instead of the old independently-positioned tabs.
+
+**What I checked**
+- `node --check` on `app.js` (unchanged, confirmed still valid); `npm start` served the updated `index.html` (`panelDock`/`timeDock`/`timePanel` all present) and `style.css` (`panelDock`/`timeDock`/`sideTab` all present), both at `200`.
+- Caught one mistake before it shipped: initially added `white-space:nowrap` to `.panel` itself (meant for the tab), which — since `white-space` inherits — would have forced every event row's text inside `#nearList` onto a single unwrapped line. Removed it from `.panel`, kept it only on `.sideTab` where it belongs.
+- **Not checked in a browser this session** — no browser tool available, again. The flush-seam look (whether the border/background really reads as one continuous shape, not two adjacent boxes), the vertical text's legibility, and the width-collapse animation's smoothness all still need an actual look, same unresolved caveat as every UI change this session.
+
+**Decisions**
+- **`writing-mode` over a CSS `rotate()` transform** for the vertical text — rotating the whole tab element would also rotate its rectangular border/padding, breaking the flush-seam alignment with the panel; `writing-mode` only affects text flow, leaving the box itself normal.
+- **Hid the timeline's tab below 900px instead of making the width-collapse animation work against a stretched (`left`+`right`-anchored) layout.** Doable, but would have meant switching between a fixed-width and a flex-grow-filled state depending on breakpoint, which is a lot of added complexity for a toggle that's arguably less necessary on a screen already too narrow for the side panel.

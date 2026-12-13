@@ -71,10 +71,13 @@
  </form>
 </aside>
 
-<aside class="panel">
- <h3 class="mono"><span>NEAR THIS DATE</span><span>NOAA EVENTS</span></h3>
- <div id="nearList"></div>
-</aside>
+<div class="panelDock" id="panelDock">
+ <button class="sideTab mono" id="panelTab" title="Hide/show this panel"></button>
+ <aside class="panel" id="panel">
+  <h3 class="mono"><span>NEAR THIS DATE</span></h3>
+  <div id="nearList"></div>
+ </aside>
+</div>
 
 <div class="coords mono" id="coords">CAM LAT 0° LON 0°<br>DRAG TO ROTATE · SCROLL TO ZOOM · CLICK A CITY</div>
 
@@ -86,32 +89,35 @@
   <div class="erasNote mono">◆ Real events: <span id="eventsCount">…</span> NOAA NCEI earthquakes, eruptions &amp; tsunamis (4360 BCE – today) · Wind: NOAA GFS (2021 – 16 days ahead) · Voyages: RMS Titanic 1912, from the inquiry records, surveys and researchers' reconstructions.</div>
  </div>
 </section>
-<section class="time">
- <div class="hd mono"><span>◷ TIMELINE</span>
-  <div class="play"><span class="spd" id="spd">1 DAY / TICK</span>
-   <button id="back" title="Back one month">◀◀</button><button id="playBtn" title="Play / pause">▶</button><button id="fwd" title="Faster">▶▶</button></div>
- </div>
- <div class="date"><span id="dateTxt">—</span><small class="mono" id="dow">—</small></div>
- <div class="sl">
-  <div class="row mono"><span>YEAR</span><b id="yLbl">2018</b></div>
-  <div class="hist" id="hist"></div>
-  <input type="range" id="year" min="1900" max="2026" value="2018">
-  <div class="ticks big mono" id="yearTicks"><span>1900</span><span>1950</span><span>2000</span><span>2026</span></div>
- </div>
- <div class="sep"></div>
- <div class="sub">
-  <div class="sl">
-   <div class="row mono"><span>MONTH</span><b id="mLbl">JUN</b></div>
-   <input type="range" id="month" min="1" max="12" value="6">
-   <div class="ticks mono"><span>J</span><span>F</span><span>M</span><span>A</span><span>M</span><span>J</span><span>J</span><span>A</span><span>S</span><span>O</span><span>N</span><span>D</span></div>
+<div class="timeDock" id="timeDock">
+ <button class="sideTab mono" id="timeTab" title="Hide/show the timeline"></button>
+ <section class="time" id="timePanel">
+  <div class="hd mono"><span>◷ TIMELINE</span>
+   <div class="play"><span class="spd" id="spd">1 DAY / TICK</span>
+    <button id="back" title="Back one month">◀◀</button><button id="playBtn" title="Play / pause">▶</button><button id="fwd" title="Faster">▶▶</button></div>
   </div>
+  <div class="date"><span id="dateTxt">—</span><small class="mono" id="dow">—</small></div>
   <div class="sl">
-   <div class="row mono"><span>DAY</span><b id="dLbl">14</b></div>
-   <input type="range" id="day" min="1" max="30" value="14">
-   <div class="ticks mono"><span>1</span><span>10</span><span>20</span><span id="dMax">30</span></div>
+   <div class="row mono"><span>YEAR</span><b id="yLbl">2018</b></div>
+   <div class="hist" id="hist"></div>
+   <input type="range" id="year" min="1900" max="2026" value="2018">
+   <div class="ticks big mono" id="yearTicks"><span>1900</span><span>1950</span><span>2000</span><span>2026</span></div>
   </div>
- </div>
-</section>
+  <div class="sep"></div>
+  <div class="sub">
+   <div class="sl">
+    <div class="row mono"><span>MONTH</span><b id="mLbl">JUN</b></div>
+    <input type="range" id="month" min="1" max="12" value="6">
+    <div class="ticks mono"><span>J</span><span>F</span><span>M</span><span>A</span><span>M</span><span>J</span><span>J</span><span>A</span><span>S</span><span>O</span><span>N</span><span>D</span></div>
+   </div>
+   <div class="sl">
+    <div class="row mono"><span>DAY</span><b id="dLbl">14</b></div>
+    <input type="range" id="day" min="1" max="30" value="14">
+    <div class="ticks mono"><span>1</span><span>10</span><span>20</span><span id="dMax">30</span></div>
+   </div>
+  </div>
+ </section>
+</div>
 
 <script src="src/js/data.js"></script>
 <script src="src/vendor/d3.min.js"></script>
@@ -123,6 +129,7 @@
 <script src="src/data/countryInfo.js"></script>
 <script src="src/data/places.js"></script>
 <script src="src/data/voyages.js"></script>
+<script src="src/data/traderoutes.js"></script>
 <!-- three.js ships as ES modules only, so app.js is a module; this maps the bare "three" imports to the vendored copy -->
 <script type="importmap">{"imports":{"three":"./src/vendor/three/three.module.js","three/addons/":"./src/vendor/three/addons/"}}</script>
 <script type="module" src="src/js/app.js"></script>
