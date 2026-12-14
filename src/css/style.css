@@ -151,7 +151,9 @@ h1 span{color:var(--c);text-shadow:0 0 22px rgba(95,216,255,.6)}
 #randomDateBtn.spin .dice{animation:diceSpin .5s linear infinite}
 @keyframes diceSpin{from{transform:rotate(0)}to{transform:rotate(360deg)}}
 #randomDateBtn:disabled{opacity:.6;cursor:default}
-@media (max-width:900px){.randomDate{display:none}} /* .timeDock stops being right:40px-anchored below this width too */
+/* narrow screens (log.md entry 46): .timeDock is full-width at the bottom there and the HISTORICAL ERAS tab sits
+   centred just above it, so the button goes above that tab's row, at the right, instead of being hidden */
+@media (max-width:900px){.randomDate{right:12px;bottom:calc(var(--timeH,200px) + 52px)}#randomPreview{max-width:52vw;text-align:right}}
 
 /* timeline -- same dock/tab split as .panelDock/.panel above */
 .timeDock{position:fixed;right:40px;bottom:28px;display:flex;align-items:stretch;z-index:5}
