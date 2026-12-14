@@ -1501,3 +1501,38 @@ All changes are merged in, carry on.
 - **No ship marker on gap stretches:** a dot moving along a straight line across an unsourced gap would look like a track.
 - **The ship is placed by date between logged positions** rather than with a hand-written `days` list: 650 days by hand would be invented precision. The label says "estimated" whenever it isn't on a logged position.
 - **Gazetteer positions are marked approximate**, even where the place is certain, because the sources give no coordinates for them.
+
+## 49. Chat answers voyage questions from the sourced data
+
+**What I asked for**
+- Ground the chat in the voyages, so a question about the Titanic or the Endurance can't come back with positions the AI model made up. After this we move on from voyage data.
+
+**What changed**
+- **`src/data/voyages.js`:** each voyage has `keywords` (e.g. "titanic"; "shackleton", "the endurance", "james caird", "elephant island") and an `ask` list mapping question words to a point and a timeline date (e.g. "iceberg" → the collision on 14 April 1912; "trapped"/"ice" → beset on 19 January 1915; "wreck"/"found" → the wreck).
+- **`src/js/app.js`:**
+  - `matchVoyage()` and `voyageReply()`. `getAIResponse()` and "take me to …" check voyages straight after trade routes, so a match is answered from the data and never reaches Groq.
+  - The reply gives the voyage's dates and summary, then the chosen point: name, time, position, certainty badge, note (including any disagreement) and its sources, plus a line saying it comes from the app's sourced data and which other topics to ask about.
+  - The globe jumps to the point and date as the "Near this date" row does. The voyage card is closed, because the chat reply already carries everything on it.
+  - `showVoyageById(id, point, date)` takes an optional date; by default it uses the point's own date, then the voyage's `focus`.
+
+**What I checked**
+- In the chat at 1440×900, each question gave the right point and date:
+
+  | Question | Point | Date |
+  |---|---|---|
+  | "Where did the Titanic hit the iceberg?" | collision | 14 Apr 1912 |
+  | "Where is the Titanic wreck?" | stern wreck | 15 Apr 1912 |
+  | "Where did Shackleton's ship sink?" | Worsley's sinking position | 21 Nov 1915 |
+  | "How was the Endurance found?" | wreck | 21 Nov 1915 |
+  | "Tell me about the James Caird" | King Haakon Bay | 10 May 1916 |
+  | "Where did the Endurance get trapped in the ice?" | beset | 19 Jan 1915 |
+  | "Take me to Elephant Island" | Point Wild | 17 Apr 1916 |
+
+- **Fixed a duplicate greeting:** at first each answer was followed by the chat's "date changed" greeting and a NOAA earthquake card, because the jump moved the timeline. `voyageReply()` now sets `lastChatDate`, as event jumps already do.
+- "What was the Silk Road" still gives the trade-route answer.
+- On a 375×812 phone the reply fits with no sideways scroll.
+- No script errors.
+
+**Decisions**
+- **Every voyage question is answered from the data, even ones the data can't fully answer** (e.g. "how many died on the Titanic?" gets the summary, which does say about 1,500). This is the same trade-off as trade routes: an incomplete but sourced answer beats a model reply that might state positions confidently and wrongly.
+- **"Endurance" alone isn't a keyword**, because it's a common word; "the endurance", "shackleton", "james caird" and so on are. A sentence like "the endurance of the empire" would still match. That's rare enough to accept for now.
