@@ -721,10 +721,13 @@ initVoyages();
 
 /* =====================================================================
    TRADE ROUTES — src/data/traderoutes.js
-   Unlike VOYAGES/EVENTS, these are never a persistent toggleable layer:
-   they're drawn only when the chat is asked about one by name/keyword
-   (matchTradeRoute(), called from getAIResponse()) and cleared the next
-   time an unrelated question comes in. Schematic lines, not forensic
+   Drawn in two cases (updateTradeRoutes()):
+   - the chat is asked about one by name/keyword (matchTradeRoute(), called
+     from getAIResponse()); cleared the next time an unrelated question
+     comes in;
+   - since log.md entry 45, whenever the VOYAGES layer is on and the
+     selected date falls within the route's `years`; it's also listed in
+     "Near this date" then, and clicking it gives the same chat reply. Schematic lines, not forensic
    tracks -- see the file's own header comment for why.
    ===================================================================== */
 const TR=[];let currentTradeRoute=null;
@@ -750,11 +753,19 @@ function matchTradeRoute(text){
   const t=normWords(text);
   return TRADE_ROUTES.find(r=>r.keywords.some(k=>t.includes(normWords(k))));
 }
-function showTradeRoute(id){
-  for(const o of TR){const vis=o.r.id===id;o.line.visible=vis;o.markers.visible=vis}
-  currentTradeRoute=TRADE_ROUTES.find(r=>r.id===id)||null;needsRedraw=true;
+function showTradeRoute(id){currentTradeRoute=TRADE_ROUTES.find(r=>r.id===id)||null;needsRedraw=true}
+function clearTradeRoute(){currentTradeRoute=null;needsRedraw=true}
+// on the timeline: VOYAGES layer on and the selected year inside the route's `years`
+const trOnTimeline=r=>LAYERS.voyages&&r.years&&curYear()>=r.years.from&&curYear()<=r.years.to+1;
+function updateTradeRoutes(){for(const o of TR){const vis=o.r===currentTradeRoute||trOnTimeline(o.r);o.line.visible=vis;o.markers.visible=vis}}
+// "Near this date" row click: open the chat (if closed) and give the same reply as asking about it
+async function showTradeRouteInChat(id){
+  const r=TRADE_ROUTES.find(x=>x.id===id);if(!r)return;
+  // opening the chat greets and surfaces the nearest NOAA event (opening its card); the user asked about
+  // the route, so close that card again rather than leave an unrelated earthquake on top
+  if(!chatOpen){$("openChat").classList.add("on");await openChat();if(shownEvent)clearProbe()}
+  add(tradeRouteReply(r));
 }
-function clearTradeRoute(){for(const o of TR){o.line.visible=false;o.markers.visible=false}currentTradeRoute=null;needsRedraw=true}
 function tradeRouteReply(r){
   // flies to the midpoint of the route's points, a reasonable "show the whole thing" default
   const lats=r.points.map(p=>p.lat),lons=r.points.map(p=>p.lon);
@@ -900,7 +911,7 @@ function renderGlobe(t){
   // hover outlines
   syncHoverLines();
   show(hoverStateLine,LAYERS.borders&&Z>2);show(hoverCountryLine,LAYERS.borders);
-  updateEventUniforms(Z);updateVoyages(Z);
+  updateEventUniforms(Z);updateVoyages(Z);updateTradeRoutes();
   renderer.render(scene,camera);
 }
 
@@ -1026,8 +1037,10 @@ function updateRealStats(){
     $("stNear").textContent=fmt(near.length);$("stNearSub").textContent=`±${w<10?w.toFixed(0):Math.round(w)} yrs`;
     $("stEra").textContent=fmt(searchEvents({from:yearMin,to:yearMax,limit:1e6}).length);
     const vRows=VOY.filter(voyVisible).map(o=>`<div class="region" data-voyage="${o.v.id}"><div class="r"><b style="background:#ffe2a8;border-radius:2px;transform:rotate(45deg)"></b>${o.v.name}<span class="mono">${o.v.from.y}</span></div><div class="rsub">${o.v.summary.split(".")[0]}</div></div>`).join("");
-    $("nearList").innerHTML=vRows+near.slice(0,vRows?4:5).map(e=>`<div class="region" data-id="${e.id}"><div class="r"><b style="background:rgb(${EV_TYPES[e.t].color.map(c=>c*255|0)})"></b>${e.name.replace(/ · .*/,"")}<span class="mono">${e.y<0?yearStr(e.y):e.y}</span></div><div class="rsub">${e.place||e.country||""}${evDeaths(e)?` · ${evDeaths(e)} deaths`:""}</div></div>`).join("")||'<div class="rsub" style="padding:6px 2px">No significant NOAA events within this window.</div>';
-    $("nearList").querySelectorAll(".region").forEach(r=>r.onclick=()=>r.dataset.voyage?showVoyageById(r.dataset.voyage):showEventById(r.dataset.id));
+    const trRows=(typeof TRADE_ROUTES==="undefined"?[]:TRADE_ROUTES.filter(trOnTimeline)).map(r=>`<div class="region" data-route="${r.id}"><div class="r"><b style="background:#ffcf6b;border-radius:2px;transform:rotate(45deg)"></b>${esc(r.name.replace(/ \(.*\)$/,""))}<span class="mono">${yearStr(r.years.from)}–${yearStr(r.years.to)}</span></div><div class="rsub">Trade route · schematic line through its main hubs</div></div>`).join("");
+    const nRoutes=(vRows.match(/data-voyage/g)||[]).length+(trRows.match(/data-route/g)||[]).length;
+    $("nearList").innerHTML=vRows+trRows+near.slice(0,Math.max(2,5-nRoutes)).map(e=>`<div class="region" data-id="${e.id}"><div class="r"><b style="background:rgb(${EV_TYPES[e.t].color.map(c=>c*255|0)})"></b>${e.name.replace(/ · .*/,"")}<span class="mono">${e.y<0?yearStr(e.y):e.y}</span></div><div class="rsub">${e.place||e.country||""}${evDeaths(e)?` · ${evDeaths(e)} deaths`:""}</div></div>`).join("")||'<div class="rsub" style="padding:6px 2px">No significant NOAA events within this window.</div>';
+    $("nearList").querySelectorAll(".region").forEach(r=>r.onclick=()=>r.dataset.voyage?showVoyageById(r.dataset.voyage):r.dataset.route?showTradeRouteInChat(r.dataset.route):showEventById(r.dataset.id));
   }
   // strongest 10 m wind anywhere in the loaded NOAA field (so "—" when there's no real wind for the date)
   if(WIND.u){let best=0,bi=0;const U=WIND.u.values,V=WIND.v.values;for(let i=0;i<U.length;i++){const s=U[i]*U[i]+V[i]*V[i];if(s>best){best=s;bi=i}}

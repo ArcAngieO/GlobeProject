@@ -5,11 +5,17 @@
 // well-known hub city's real location, standing in for a route that in reality branched, shifted
 // over centuries, and had no single path. Don't present these as precise historical tracks; the
 // `note` on each route says so plainly, and the chat reply says it too.
+//
+// `years` (log.md entry 45): the span the line is shown on the timeline when the VOYAGES layer is on,
+// as plain numbers (BCE negative) for the code to compare against; `period` stays the prose version.
+// `why` says where the numbers come from. They're approximate like the line itself, and taken from
+// the route's own `period`/points rather than invented: change them together.
 const TRADE_ROUTES=[
 {
   id:"silk-road",
   name:"The Silk Road",
   keywords:["silk road","silk route","silk roads","marco polo route"],
+  years:{from:-120,to:1453,why:"The period above: ~120 BCE to the Ottoman conquest of Constantinople (1453), the line's western terminus."},
   period:"~120 BCE – 1450s CE (overland trade peaked in the 13th–14th century, under the Mongol Empire's Pax Mongolica)",
   summary:"A network of overland caravan routes linking China to the Mediterranean, carrying silk, spices, paper and ideas (and diseases) both ways for over a thousand years. \"Silk Road\" is a 19th-century name (coined by the geographer Ferdinand von Richthofen in 1877) for a network of routes that shifted over the centuries and was never a single road.",
   note:"Shown here as one schematic line through its best-known hub cities, not a precise historical track -- the real network had many parallel and branching paths.",
@@ -29,10 +35,11 @@ const TRADE_ROUTES=[
   id:"spice-trade",
   name:"The Spice Trade (Indian Ocean maritime route)",
   keywords:["spice trade","spice route","spice routes","indian ocean trade","nutmeg trade","clove trade","the spice islands","moluccas"],
+  years:{from:1400,to:1511,why:"The line as drawn, Malacca to Venice via Alexandria, describes the Venetian-era route: from Malacca's founding (c. 1400) to the Portuguese capture of Malacca (1511). The wider trade is far older."},
   period:"Active for well over a millennium; Portugal's sea route to India (Vasco da Gama, 1498) broke the Venetian/Arab middlemen's hold on it, and European control (Portuguese, then Dutch) peaked in the 16th–17th centuries CE",
   summary:"The maritime trade in spices -- nutmeg and cloves from a handful of small Indonesian islands, pepper from India -- that for centuries passed through Arab, Indian and Venetian middlemen before reaching Europe, and that Portugal's and the Netherlands' sea voyages were explicitly trying to seize control of.",
   note:"Shown here as one schematic line through its best-known ports, not a precise historical track -- real cargo moved in stages, through many hands and ports, not one ship end to end.",
-  sources:[{title:"Wikipedia, \"Spice trade\"",url:"https://en.wikipedia.org/wiki/Spice_trade"}],
+  sources:[{title:"Wikipedia, \"Spice trade\"",url:"https://en.wikipedia.org/wiki/Spice_trade"},{title:"Wikipedia, \"Malacca Sultanate\" (founded c. 1400; captured by Portugal in 1511)",url:"https://en.wikipedia.org/wiki/Malacca_Sultanate"}],
   points:[
     {name:"Banda Islands, Maluku, Indonesia",lat:-4.53,lon:129.90,note:"The only known source of nutmeg and mace until the 19th century."},
     {name:"Malacca, Malaysia",lat:2.19,lon:102.25,note:"A chokepoint port where goods from the Spice Islands met ships bound west."},
@@ -46,6 +53,7 @@ const TRADE_ROUTES=[
   id:"trans-saharan",
   name:"The Trans-Saharan Trade Route",
   keywords:["trans-saharan trade","trans saharan trade","saharan trade route","timbuktu trade","west african gold trade","gold-salt trade","gold salt trade"],
+  years:{from:700,to:1600,why:"The period above: camel caravan trade peaked from the 8th century to the early 17th century CE."},
   period:"Trade across the Sahara is ancient, but caravan trade organized around camels peaked from the 8th century to the early 17th century CE, especially under the Mali and Songhai Empires (13th–16th century)",
   summary:"Camel caravan routes across the Sahara exchanging West African gold for North African (and ultimately European) salt and goods -- the trade that built the wealth of the Mali and Songhai Empires and made Timbuktu a center of trade and Islamic scholarship.",
   note:"Shown here as one schematic line through its best-known stops, not a precise historical track -- caravans used several parallel desert routes depending on season and politics.",

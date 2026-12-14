@@ -1324,36 +1324,41 @@ It only awaited `openChat()`'s own `greet()` call. But `setProbe()` (called firs
 **Decisions**
 - **Still scoped the fix to these three functions' return values, not a rewrite of the greet/probe system.** The actual defect was narrow (a dropped promise, not a design flaw) once traced through properly; widening the change would have meant touching more shared code for no added benefit.
 
-## 46. Small-screen check of the newest features: Flights land fill, data credit, RANDOM DATE on phones (2026-12-13) — Trenten
+## 45. Trade routes on the timeline: shown with the VOYAGES layer in their own years (2026-12-13) — Trenten
 
 **What I asked for**
-Carry on with the next step of the plan: check the features added since the last phone pass (entries 30–43) on phone, tablet and landscape sizes, and fix what's broken.
-
-**What I checked (Claude's built-in browser, `npm start`, latest `main`)**
-- **Sizes:** phone 375×812, tablet 768×1024, landscape phone 812×375. Before and after the fixes, there was no sideways or vertical overflow on either page at any of them.
-- **Explore:**
-  - Nav (Explore/Weather/Flights), the layer bar, the eras tab and the timeline all fit.
-  - The chat opens full-screen on the phone.
-  - "Take me to the Krakatau eruption" jumped to 27 Aug 1883 and showed the record.
-  - "Take me to Tokyo" needs the AI service, which this branch's `npm start` doesn't run (that change is in the Flights PR), so it showed "HTTP 404" as designed.
-- **Found three problems:**
-  1. **Flights: land drawn as a flat bright cyan fill** on the phone and landscape phone (the tablet was fine). `earth-body.js`, split out of `app.js` for Flights, kept a fixed 2.5 px land-dot size. Explore shrinks its dots on small globes since entry 23, so on a ~170 px globe Explore was fine, but Flights' 230,000 dots merged into a solid fill.
-  2. **Flights: the adsb.fi credit was hidden at 900 px and narrower,** along with the side panel. adsb.fi's terms ask every use to cite them with a link.
-  3. **RANDOM DATE was hidden at 900 px and narrower,** so phone and tablet users couldn't use it.
+Carry on with the next step of the plan: join Angie's trade routes (entry 35) with the voyages layer, so a route appears by itself when you scrub to its era instead of only when you ask the AI about it.
 
 **What changed**
-- **`src/js/earth-body.js`:** the land-dot size now follows the same rule as `app.js` (`2.5 × √zoom × clamp(globe radius / 320, 0.5, 1)`). Large globes are unchanged.
-- **`src/css/flights.css`:** on narrow screens the credit is one small centred line at the bottom instead of being hidden.
-- **`src/css/style.css`:** on narrow screens RANDOM DATE sits at the right, just above the HISTORICAL ERAS tab's row, with no overlap at any of the three sizes (phone: button 542–571 px, tab 584–614 px). The preview text is capped at 52vw.
+- **`src/data/traderoutes.js`:** each route gains `years:{from,to,why}`, the span its line is shown on the timeline, taken from the route's own `period` and points:
+  - **Silk Road:** 120 BCE – 1453, its stated period, ending with the fall of Constantinople, the line's western end.
+  - **Spice Trade:** 1400 – 1511. The trade itself is far older, but the line as drawn (Malacca → Calicut → Aden → Alexandria → Venice) is the Venetian-era route: from Malacca's founding (c. 1400) to Portugal's capture of Malacca (1511). Added a Wikipedia "Malacca Sultanate" source for those two dates.
+  - **Trans-Saharan:** 700 – 1600, the stated peak of camel caravan trade.
+- **`src/js/app.js`, TRADE ROUTES section:**
+  - **New `updateTradeRoutes()`, run every frame next to `updateVoyages()`,** shows a route if the chat asked for it (unchanged) **or** if VOYAGES is on and the date is inside its `years`.
+  - **"Near this date"** lists the active routes after the Titanic row, each with its years. Clicking one opens the chat with the same curated reply as asking about it, then closes the nearest-earthquake card the chat's greeting opens, so it doesn't sit on top of the route.
+  - The list still shows at least 2 NOAA events, even when 3 routes are active.
+- **`CLAUDE.md`:** the trade-routes note describes both ways a route appears, and the `years` field.
 
-**After the fixes**
-- **Flights:** the land shows the dotted look on phone and landscape, and the credit line is visible on both.
-- **RANDOM DATE on the phone:** it worked end to end (jumped to 10 July 624 BCE in Yinchuan, opened the chat with the nearest NOAA record).
-- **Desktop 1440×900 unchanged:** Flights looks the same, and RANDOM DATE is in the same spot above the timeline.
-- No script errors.
-- **Not checked:** a real phone (still emulated sizes only), Safari and Firefox.
+**What I checked**
+- **Claude's built-in browser on `npm start`, desktop 1440×900. "Near this date" by year:**
 
-**Noted, not changed**
-- **On phones the full-screen chat covers the globe,** so you don't see a "take me to" or RANDOM DATE jump until you close it. A "show on globe" button in the reply could help; that's a design choice for later.
-- **Flights' aircraft count and stats are still hidden on narrow screens** (the whole side panel is). Plane cards still open on tap.
-- **The "Near this date" panel is hidden below 1250 px wide,** so it's missing on 1024–1250 px laptops and tablets in landscape, along with the Titanic and trade-route rows.
+  | Year | Routes listed | NOAA events |
+  |---|---|---|
+  | 1450 | Silk Road, Spice Trade, Trans-Saharan | 2 |
+  | 1200 | Silk Road, Trans-Saharan | 3 |
+  | 600 | Silk Road | 4 |
+  | 100 BCE | Silk Road | 2 (all there are nearby) |
+  | 1650, Ancient era, 1969 | none | — |
+
+- **Lines:** in 1450 the Silk Road and Spice Trade lines are drawn across Asia and the Indian Ocean.
+- **Row click:** clicking the Spice Trade row opened the chat with the full reply, stops and both sources, and left no event card open.
+- **VOYAGES toggle:** turning it off removed all route rows and their lines; turning it back on brought back 3 rows.
+- **Chat path unchanged:** with VOYAGES off in 1969, "tell me about the silk road" drew the Silk Road and replaced the Spice Trade line drawn earlier through the chat.
+- No new console errors. The only 404 is the wind loader checking for a NOAA forecast run that isn't published yet, as on every load.
+- **Not checked:** phones (the "Near this date" panel is hidden at 900 px and below, and the lines are the same as before), the deployed site.
+
+**Decisions**
+- **Additive, so Angie's chat feature works exactly as before.** A route opened through the chat (or a list click, which gives the same reply) stays until the next unrelated question, even in other years. A route shown because of the timeline follows the date and the VOYAGES toggle.
+- **The spice dates describe the line, not the whole trade.** Showing a Malacca–Venice line in 300 CE would be wrong, because Malacca didn't exist yet. The `why` field says this.
+- **No separate TRADE ROUTES button.** VOYAGES now means "historical routes", which keeps the banner from growing.
