@@ -157,6 +157,9 @@ export function createEarthBody(G) {
     const dotA = 1 - smoothstep(1.25, 2.1, Z), htA = 1 - dotA;
     bodyMat.uniforms.uHt.value = htA;
     dots.visible = dotA > 0.01; dotUniforms.uAlpha.value = dotA;
+    // smaller dots on a smaller (phone) globe, same rule as app.js (log.md entry 23): at a fixed 2.5 px the
+    // 230k land dots merge into a solid bright fill once the globe is only ~170 px across (log.md entry 46)
+    dotUniforms.uBaseD.value = 2.5 * Math.max(1, Math.sqrt(Z)) * Math.min(1, Math.max(.5, G.Rcss / Z / 320));
     const step = Z < 2 ? 10 : Z < 5 ? 5 : Z < 12 ? 2 : 1;
     for (const s of [10, 5, 2, 1]) show(s === step ? gridLine(s) : GRID[s], s === step);
     gridMat.opacity = Z < 2 ? .19 : .13; gridBack.visible = Z < 1.6;

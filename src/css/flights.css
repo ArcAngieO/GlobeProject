@@ -18,4 +18,6 @@
 .credit{position:fixed;right:20px;bottom:24px;font-size:9.5px;color:#4f7d92;z-index:4;text-align:right;max-width:40vw}
 .credit a{color:inherit}
 .credit a:hover{color:var(--c2)}
-@media (max-width:900px){.credit{display:none}}
+/* narrow screens: keep the credit (adsb.fi's terms ask every use to cite them with a link), as one small
+   centred line at the bottom instead of hiding it with the rest of the side text (log.md entry 46) */
+@media (max-width:900px){.credit{left:12px;right:12px;bottom:10px;max-width:none;text-align:center;font-size:9px}}
