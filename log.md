@@ -1468,3 +1468,36 @@ All changes are merged in, carry on.
   - Angie is actively editing `app.js`, so a rewrite of its core would likely conflict with her work.
   - It's worth doing in a quiet week, agreed with her first.
 - **This branch is built on the Flights branch** so that `log.md` continues 44 → 47 without another conflict. Once PR #22 is merged, this PR shows only its own change.
+
+## 48. Shackleton's Endurance voyage (1914–16)
+
+**What I asked for**
+- Build the Endurance expedition on the globe from the researched sources, to the Titanic's standard: every position has a source and an honest certainty, and disagreements are shown, not hidden.
+
+**What changed**
+- **`src/data/voyages.js`:** a second voyage, `endurance-1914`, with 63 points and 59 track entries from Plymouth (8 Aug 1914) to Stromness (20 May 1916).
+  - Sources: Shackleton's *South* (Gutenberg #5199) for about 30 noon positions; Worsley's log as transcribed by Bergman & Stuart (Canterbury Museum, 2018–19) for the Scilly position, the sinking, the boats and every *James Caird* noon position; the Antarctic Treaty paper ATCM44 WP047 for the wreck.
+  - Certainty: noon positions and log entries are `recorded`; ports, Cape Valentine, Point Wild, King Haakon Bay and Stromness are gazetteer positions, marked `approximate`.
+  - **Gaps are honest:** there are no free sources for positions from Scilly to Buenos Aires to South Georgia, or for Ocean Camp and Patience Camp (Nov 1915 – Apr 1916). Those stretches are `gap` legs, faint and dashed; the Scilly → Buenos Aires gap isn't drawn at all, because a straight line would cross Brazil.
+  - **Disagreements shown:** the beset position (main text 31°30′W vs "about 37°30′W" in the appendix); longitudes Jan–Jun 1915 possibly about 1° out (no chronometer check); Worsley's dead-reckoning sinking position vs the wreck, 5.4 nmi apart, each with its own marker. The 10–11 Apr 1916 boat positions, later shown wrong by sights, are off-track markers with that note. The 8 May 1916 reckoning falls on land and isn't plotted.
+- **`src/js/app.js`, voyage code:**
+  - New leg kinds `boat`, `foot` and `gap`, each with its own line style, plus `line:false`.
+  - New marker kinds: beset, abandon, lost, camp, boats, landing.
+  - **Ship marker from dated points** (`voyShipOnTrack`): when a voyage has no `days` list, the marker sits exactly on a point on its `date` (or through its `until`). Between dated points it's placed in proportion to time along the track and labelled "estimated", with certainty "approximate". It's hidden across a gap. The card names who the marker follows (`who`: the ship, the party on the ice, the three boats, the *James Caird*, the crossing party).
+  - `showVoyageById` uses each voyage's `focus` instead of the hard-coded 14 April 1912; the ship card's sources come from the data instead of the Titanic's.
+- **`index.html`:** the VOYAGES tooltip and credits mention the Endurance.
+
+**What I checked**
+- **Leg-by-leg distances and speeds** (node script): sailing 12–109 nmi/day, drift 0–9 nmi/day, the *James Caird* 12–122 nmi/day. All plausible, and dates ascend along the track.
+- **The wreck** is 5.43 nmi from Worsley's logged sinking position (the figure the wreck card quotes).
+- **Ship marker on 17 dates:**
+  - Hidden before 8 Aug 1914, mid-Atlantic (Sept 1914), on Patience Camp's unlogged stretch (Jan 1916) and after 20 May 1916.
+  - Exact on recorded dates (beset, abandoned, 1 May 1916); held at Grytviken and Point Wild through their stays; estimated between others.
+- **Clicks and layouts:** clicking the beset, wreck, boats-launched, Point Wild, *James Caird* and Stromness markers opens the right card with the right certainty, at 1440×900 and on a 375×812 phone (card on screen, no sideways scroll).
+- **Titanic regression:** "Near this date" still jumps to 14 April 1912, and the ship marker is unchanged on 12, 13 and 15 April.
+- No script errors.
+
+**Decisions**
+- **No ship marker on gap stretches:** a dot moving along a straight line across an unsourced gap would look like a track.
+- **The ship is placed by date between logged positions** rather than with a hand-written `days` list: 650 days by hand would be invented precision. The label says "estimated" whenever it isn't on a logged position.
+- **Gazetteer positions are marked approximate**, even where the place is certain, because the sources give no coordinates for them.

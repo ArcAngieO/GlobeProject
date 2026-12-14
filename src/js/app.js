@@ -612,11 +612,16 @@ const VOY_KIND={port:{label:"Port of call",color:[.6,.88,1],size:9},waypoint:{la
   position:{label:"Position at sea",color:[.86,.95,1],size:7},ice:{label:"Ice warning",color:[.8,.97,1],size:8},
   collision:{label:"Iceberg collision",color:[1,.42,.33],size:12},cqd:{label:"Distress-call position",color:[1,.8,.3],size:10},
   wreck:{label:"Wreck",color:[1,.6,.22],size:10},zone:{label:"Protected wreck site",color:[1,.6,.22],size:6},
-  planned:{label:"Planned, never reached",color:[.58,.66,.76],size:7}};
+  planned:{label:"Planned, never reached",color:[.58,.66,.76],size:7},
+  beset:{label:"Trapped in the ice",color:[.75,.9,1],size:11},abandon:{label:"Ship abandoned",color:[1,.62,.4],size:11},
+  lost:{label:"Sinking (logged position)",color:[1,.42,.33],size:11},camp:{label:"Camp on the ice",color:[.86,.95,1],size:8},
+  boats:{label:"Boats launched",color:[.62,1,.8],size:10},landing:{label:"Landing",color:[.62,1,.8],size:10}};
 const VOY_CERT={recorded:"Recorded in a primary or official source",reconstructed:"Researcher's reconstruction (estimate)",approximate:"Approximate location"};
 const VOY=[];let shownVoyage=null;
-const voyMat={sailed:lineMat(0xffe2a8,1.6),drift:lineMat(0xffb36b,1.3,{dash:true}),planned:lineMat(0x9fb3c8,1,{dash:true}),zone:lineMat(0xffa040,1.3)};
-voyMat.sailed.opacity=.95;voyMat.drift.opacity=.95;voyMat.planned.opacity=.55;voyMat.zone.opacity=.9;
+const voyMat={sailed:lineMat(0xffe2a8,1.6),drift:lineMat(0xffb36b,1.3,{dash:true}),planned:lineMat(0x9fb3c8,1,{dash:true}),zone:lineMat(0xffa040,1.3),
+  boat:lineMat(0x9fffcc,1.4),foot:lineMat(0xffffff,1.3,{dash:true}),gap:lineMat(0x9fb3c8,.9,{dash:true})};
+voyMat.sailed.opacity=.95;voyMat.drift.opacity=.95;voyMat.planned.opacity=.55;voyMat.zone.opacity=.9;voyMat.boat.opacity=.9;voyMat.foot.opacity=.9;voyMat.gap.opacity=.3;
+const VOY_DASHED=["drift","planned","foot","gap"];
 const voyPad=n=>String(n).padStart(2,"0");
 const voyYear=d=>d.y+(d.m-1)/12+(d.d-1)/365;
 const dms=(v,pos,neg)=>{const a=Math.abs(v),d=Math.floor(a),m=(a-d)*60;return `${d}° ${m.toFixed(1)}′ ${v>=0?pos:neg}`};
@@ -635,8 +640,8 @@ function initVoyages(){
     const P=Object.fromEntries(v.points.map(p=>[p.id,p]));
     const at=t=>t.ref?P[t.ref]:t;
     // route lines: each track entry's `leg` is the segment arriving at it
-    const legs={sailed:[],drift:[]};
-    for(let i=1;i<v.track.length;i++){const a=at(v.track[i-1]),b=at(v.track[i]);legs[v.track[i].leg||"sailed"].push([[a.lon,a.lat],[b.lon,b.lat]])}
+    const legs={sailed:[],drift:[],boat:[],foot:[],gap:[]};
+    for(let i=1;i<v.track.length;i++){if(v.track[i].line===false)continue;const a=at(v.track[i-1]),b=at(v.track[i]);legs[v.track[i].leg||"sailed"].push([[a.lon,a.lat],[b.lon,b.lat]])}
     const objs=[];
     for(const k in legs)if(legs[k].length)objs.push(makeLine(segs({type:"MultiLineString",coordinates:legs[k]},1.002),voyMat[k],6));
     if(v.planned)objs.push(makeLine(segs({type:"LineString",coordinates:v.planned.map(t=>{const p=at(t);return [p.lon,p.lat]})},1.002),voyMat.planned,6));
@@ -656,8 +661,10 @@ function initVoyages(){
     const ship=new THREE.Points(sg,voyPointsShader());ship.renderOrder=8;ship.frustumCulled=false;ship.visible=false;globe.add(ship);
     // the whole track as a list of points, for "N nautical miles along from X"
     const line=v.track.map(at);
+    // for date-placed ship markers: cumulative distance and "who" along the track
+    let cum=0,who=v.ship;const tl=v.track.map((t,i)=>{if(i)cum+=voyNm(line[i-1],line[i]);if(t.who)who=t.who;return {p:line[i],leg:t.leg||"sailed",cum,who}});
     const yrs=[voyYear(v.from),voyYear(v.to)+1/365];
-    VOY.push({v,P,pts,objs,markers,ship,line,yrs,shipAt:null});
+    VOY.push({v,P,pts,objs,markers,ship,line,tl,yrs,shipAt:null});
   }
 }
 // great-circle distance in nautical miles, and a point `nm` along the track after point `fromId`
@@ -670,21 +677,37 @@ function voyAlong(o,fromId,nm){
     nm-=d}
   return o.line[o.line.length-1];
 }
+// ship marker for a voyage without hand-written `days`: exact on a dated point's date (or stay), otherwise in
+// proportion to time between the two nearest dated points along the track; null across a "gap" (no sources)
+const voyDay=s=>Date.parse(s)/864e5;
+function voyShipOnTrack(o,key){
+  const D=voyDay(key),L=o.tl,dated=L.map((e,i)=>i).filter(i=>L[i].p.date);
+  for(const i of dated){const q=L[i].p;if(D>=voyDay(q.date)&&D<=voyDay(q.until||q.date))
+    return {lat:q.lat,lon:q.lon,label:`${L[i].who}: ${q.name}, ${q.when}`,certainty:q.certainty,note:q.note,src:q.src}}
+  for(let k=0;k<dated.length-1;k++){const i=dated[k],j=dated[k+1],a=L[i].p,b=L[j].p,t0=voyDay(a.until||a.date),t1=voyDay(b.date);
+    if(D<=t0||D>=t1)continue;
+    if(L.slice(i+1,j+1).some(e=>e.leg==="gap"))return null;
+    const want=L[i].cum+(D-t0)/(t1-t0)*(L[j].cum-L[i].cum);let m=i;while(m<j-1&&L[m+1].cum<want)m++;
+    const A=L[m].p,B=L[m+1].p,seg=L[m+1].cum-L[m].cum,f=seg?(want-L[m].cum)/seg:0;
+    const VA=vec(A.lat,A.lon),VB=vec(B.lat,B.lon),x=VA.x+(VB.x-VA.x)*f,y=VA.y+(VB.y-VA.y)*f,z=VA.z+(VB.z-VA.z)*f,r=Math.hypot(x,y,z);
+    return {lat:Math.asin(y/r)/D2R,lon:Math.atan2(x,z)/D2R,label:`${L[j].who}: between ${a.name} (${a.until?"left ":""}${a.until||a.date}) and ${b.name} (${b.date}), estimated`,
+      certainty:"approximate",note:o.v.shipNote,src:[...new Set([...(a.src||[]),...(b.src||[])])]}}
+  return null;
+}
 const voyVisible=o=>LAYERS.voyages&&curYear()>=o.yrs[0]-evWindow()&&curYear()<=o.yrs[1]+evWindow();
 function updateVoyages(Z){
   const key=`${S.y}-${voyPad(S.m)}-${voyPad(S.d)}`;
   for(const o of VOY){
     const vis=voyVisible(o);for(const ob of o.objs)ob.visible=vis;
     o.markers.material.uniforms.uScale.value=Math.min(1.6,1+Math.log2(Z)*.12);o.ship.material.uniforms.uScale.value=o.markers.material.uniforms.uScale.value;
-    const day=o.v.days.find(d=>d.date===key);
-    if(vis&&day){
-      if(!o.shipAt||o.shipAt.date!==key){const p=day.ref?o.P[day.ref]:voyAlong(o,day.along.from,day.along.nm);
-        o.shipAt={date:key,lat:p.lat,lon:p.lon,label:day.label,_v:vec(p.lat,p.lon)};
-        o.ship.geometry.attributes.position.array.set([o.shipAt._v.x*1.006,o.shipAt._v.y*1.006,o.shipAt._v.z*1.006]);o.ship.geometry.attributes.position.needsUpdate=true}
-      o.ship.visible=true;
-    }else{o.ship.visible=false;o.shipAt=null}
+    // where the ship marker goes today: a hand-written `days` entry, or placed from the dated track points
+    if(o._key!==key){o._key=key;const day=o.v.days?o.v.days.find(d=>d.date===key):null;
+      const p=o.v.days?(day&&(day.ref?{...o.P[day.ref],label:day.label}:{...voyAlong(o,day.along.from,day.along.nm),label:day.label})):voyShipOnTrack(o,key);
+      o.shipAt=p?{date:key,lat:p.lat,lon:p.lon,label:p.label,certainty:o.v.days?null:p.certainty,note:o.v.days?null:p.note,src:o.v.days?null:p.src,_v:vec(p.lat,p.lon)}:null;
+      if(o.shipAt){o.ship.geometry.attributes.position.array.set([o.shipAt._v.x*1.006,o.shipAt._v.y*1.006,o.shipAt._v.z*1.006]);o.ship.geometry.attributes.position.needsUpdate=true}}
+    o.ship.visible=!!(vis&&o.shipAt);
   }
-  voyMat.drift.dashSize=voyMat.planned.dashSize=5/Rcss;voyMat.drift.gapSize=voyMat.planned.gapSize=4/Rcss;
+  for(const k of VOY_DASHED){voyMat[k].dashSize=5/Rcss;voyMat[k].gapSize=4/Rcss}
 }
 /** the voyage marker (or ship) nearest a CSS-pixel point, or null */
 function voyageAtScreen(x,y){
@@ -699,8 +722,8 @@ function voyageAtScreen(x,y){
 function voyageTip(h){return h.ship?`<b>${h.o.v.ship}</b><br>${h.o.shipAt.label}`:`<b>${h.p.name}</b><br>${VOY_KIND[h.p.kind]?.label||""} · ${h.p.when}`}
 function showVoyagePoint(h){
   shownVoyage=h;shownEvent=null;const o=h.o,v=o.v;
-  const p=h.ship?{name:v.ship,lat:o.shipAt.lat,lon:o.shipAt.lon,when:o.shipAt.label,certainty:"reconstructed",
-    note:"Ship's position for the selected day, placed from the recorded and reconstructed positions along the track.",src:["halpernTrack","senate"],kind:"position"}:h.p;
+  const p=h.ship?{name:v.ship,lat:o.shipAt.lat,lon:o.shipAt.lon,when:o.shipAt.label,certainty:o.shipAt.certainty||"reconstructed",
+    note:o.shipAt.note||v.shipNote||"",src:o.shipAt.src||v.shipSrc||[],kind:"position"}:h.p;
   probe={lon:p.lon,lat:p.lat,v:vec(p.lat,p.lon)};
   const r=(k,val)=>val?`<div class="pc-r"><span class="mono">${k}</span><b>${val}</b></div>`:"";
   $("probeCard").innerHTML=`<div class="pc-h mono"><span style="color:rgb(${(VOY_KIND[p.kind]||VOY_KIND.position).color.map(c=>c*255|0)})">◇ ${h.ship?"SHIP":(VOY_KIND[p.kind]?.label||"").toUpperCase()} · ${v.ship.toUpperCase()}</span><button class="pc-x" onclick="clearProbe()">×</button></div>
@@ -713,8 +736,9 @@ function showVoyagePoint(h){
   $("locHeroTitle").innerHTML=`${p.name}<br><span>${v.name}</span>`;
   $("locHeroDesc").textContent=v.summary;
 }
-window.showVoyageById=(id,pointId="collision")=>{const o=VOY.find(x=>x.v.id===id);if(!o)return;
-  const d=o.v.days.find(x=>x.date==="1912-04-14")?{y:1912,m:4,d:14}:o.v.from;
+window.showVoyageById=(id,pointId)=>{const o=VOY.find(x=>x.v.id===id);if(!o)return;
+  pointId=pointId||o.v.focus?.point;
+  const f=o.v.focus?.date?.split("-").map(Number),d=f?{y:f[0],m:f[1],d:f[2]}:o.v.from;
   if(d.y<yearMin||d.y>yearMax){const era=ERAS.find(x=>d.y>=x.ymin&&d.y<=x.ymax)||ERAS[ERAS.length-1];yearMin=era.ymin;yearMax=era.ymax;rebuildHist(yearMin,yearMax);rebuildTicks(yearMin,yearMax)}
   S.y=d.y;S.m=d.m;S.d=d.d;update();const p=o.P[pointId];if(p){showVoyagePoint({o,p:{...p,_v:vec(p.lat,p.lon)}});flyTo(p.lat,p.lon,2.5)}};
 initVoyages();
@@ -1063,7 +1087,7 @@ function update(){
   $("sYears").textContent=`${yearStr(yearMin)}–${yearStr(yearMax)}`;
   updateRealStats();
   scheduleWind();
-  if(shownEvent)showEvent(shownEvent);else if(shownVoyage)showVoyagePoint(shownVoyage.ship&&!shownVoyage.o.shipAt?{o:shownVoyage.o,p:{...shownVoyage.o.P.sinking}}:shownVoyage);else if(probe)showLocationInfo(probe.lat,probe.lon);
+  if(shownEvent)showEvent(shownEvent);else if(shownVoyage)showVoyagePoint(shownVoyage.ship&&!shownVoyage.o.shipAt?{o:shownVoyage.o,p:{...shownVoyage.o.P[shownVoyage.o.v.focus.point]}}:shownVoyage);else if(probe)showLocationInfo(probe.lat,probe.lon);
   onDateChange();
 }
 yearEl.oninput=()=>{S.y=+yearEl.value;update()};
