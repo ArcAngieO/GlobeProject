@@ -7,6 +7,11 @@
 // refuse to load modules from file://, so opening index.html straight from disk shows a blank
 // globe. This serves the repo folder over http instead.
 // Node built-ins only: no `npm install`, nothing downloaded. Only listens on this computer.
+//
+// /api/<name> runs api/<name>.js, the same function Vercel runs, through a small shim for the parts
+// of Vercel's req/res these functions use (req.query, req.body, res.status().json()). So Flights works
+// locally (it calls adsb.fi, keyless). /api/chat also runs, but needs GROQ_API_KEY set in this shell
+// to answer; without it you get the same error the site shows when the key is missing.
 "use strict";
 const http=require("http"),fs=require("fs"),path=require("path");
 
@@ -17,9 +22,23 @@ const TYPES={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=
   ".css":"text/css; charset=utf-8",".json":"application/json",".md":"text/plain; charset=utf-8",".png":"image/png",".jpg":"image/jpeg",
   ".jpeg":"image/jpeg",".svg":"image/svg+xml",".ico":"image/x-icon",".woff2":"font/woff2",".txt":"text/plain; charset=utf-8"};
 
+function runApi(name,req,res){
+  const u=new URL(req.url,"http://x");req.query=Object.fromEntries(u.searchParams);
+  res.status=c=>{res.statusCode=c;return res};
+  res.json=o=>{if(!res.headersSent)res.setHeader("Content-Type","application/json");res.end(JSON.stringify(o));return res};
+  let raw="";req.on("data",c=>{raw+=c;if(raw.length>1e6)req.destroy()});
+  req.on("end",async()=>{
+    try{req.body=raw?JSON.parse(raw):undefined}catch{req.body=raw}
+    try{await require(path.join(ROOT,"api",name+".js"))(req,res)}
+    catch(e){console.error("api/"+name+":",e);if(!res.headersSent)res.status(500).json({error:"Local function error."})}
+  });
+}
+
 const server=http.createServer((req,res)=>{
   let urlPath;
   try{urlPath=decodeURIComponent(new URL(req.url,"http://x").pathname)}catch{res.writeHead(400);return res.end("Bad request")}
+  const api=/^\/api\/([a-z]+)$/.exec(urlPath);
+  if(api&&fs.existsSync(path.join(ROOT,"api",api[1]+".js")))return runApi(api[1],req,res);
   if(urlPath.endsWith("/"))urlPath+="index.html";
   const file=path.join(ROOT,urlPath);
   // never serve anything outside the repo folder (e.g. /../../secret)
