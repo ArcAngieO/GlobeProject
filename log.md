@@ -1323,3 +1323,42 @@ It only awaited `openChat()`'s own `greet()` call. But `setProbe()` (called firs
 
 **Decisions**
 - **Still scoped the fix to these three functions' return values, not a rewrite of the greet/probe system.** The actual defect was narrow (a dropped promise, not a design flaw) once traced through properly; widening the change would have meant touching more shared code for no added benefit.
+
+## 45. Trade routes on the timeline: shown with the VOYAGES layer in their own years (2026-12-13) — Trenten
+
+**What I asked for**
+Carry on with the next step of the plan: join Angie's trade routes (entry 35) with the voyages layer, so a route appears by itself when you scrub to its era instead of only when you ask the AI about it.
+
+**What changed**
+- **`src/data/traderoutes.js`:** each route gains `years:{from,to,why}`, the span its line is shown on the timeline, taken from the route's own `period` and points:
+  - **Silk Road:** 120 BCE – 1453, its stated period, ending with the fall of Constantinople, the line's western end.
+  - **Spice Trade:** 1400 – 1511. The trade itself is far older, but the line as drawn (Malacca → Calicut → Aden → Alexandria → Venice) is the Venetian-era route: from Malacca's founding (c. 1400) to Portugal's capture of Malacca (1511). Added a Wikipedia "Malacca Sultanate" source for those two dates.
+  - **Trans-Saharan:** 700 – 1600, the stated peak of camel caravan trade.
+- **`src/js/app.js`, TRADE ROUTES section:**
+  - **New `updateTradeRoutes()`, run every frame next to `updateVoyages()`,** shows a route if the chat asked for it (unchanged) **or** if VOYAGES is on and the date is inside its `years`.
+  - **"Near this date"** lists the active routes after the Titanic row, each with its years. Clicking one opens the chat with the same curated reply as asking about it, then closes the nearest-earthquake card the chat's greeting opens, so it doesn't sit on top of the route.
+  - The list still shows at least 2 NOAA events, even when 3 routes are active.
+- **`CLAUDE.md`:** the trade-routes note describes both ways a route appears, and the `years` field.
+
+**What I checked**
+- **Claude's built-in browser on `npm start`, desktop 1440×900. "Near this date" by year:**
+
+  | Year | Routes listed | NOAA events |
+  |---|---|---|
+  | 1450 | Silk Road, Spice Trade, Trans-Saharan | 2 |
+  | 1200 | Silk Road, Trans-Saharan | 3 |
+  | 600 | Silk Road | 4 |
+  | 100 BCE | Silk Road | 2 (all there are nearby) |
+  | 1650, Ancient era, 1969 | none | — |
+
+- **Lines:** in 1450 the Silk Road and Spice Trade lines are drawn across Asia and the Indian Ocean.
+- **Row click:** clicking the Spice Trade row opened the chat with the full reply, stops and both sources, and left no event card open.
+- **VOYAGES toggle:** turning it off removed all route rows and their lines; turning it back on brought back 3 rows.
+- **Chat path unchanged:** with VOYAGES off in 1969, "tell me about the silk road" drew the Silk Road and replaced the Spice Trade line drawn earlier through the chat.
+- No new console errors. The only 404 is the wind loader checking for a NOAA forecast run that isn't published yet, as on every load.
+- **Not checked:** phones (the "Near this date" panel is hidden at 900 px and below, and the lines are the same as before), the deployed site.
+
+**Decisions**
+- **Additive, so Angie's chat feature works exactly as before.** A route opened through the chat (or a list click, which gives the same reply) stays until the next unrelated question, even in other years. A route shown because of the timeline follows the date and the VOYAGES toggle.
+- **The spice dates describe the line, not the whole trade.** Showing a Malacca–Venice line in 300 CE would be wrong, because Malacca didn't exist yet. The `why` field says this.
+- **No separate TRADE ROUTES button.** VOYAGES now means "historical routes", which keeps the banner from growing.
