@@ -1324,6 +1324,43 @@ It only awaited `openChat()`'s own `greet()` call. But `setProbe()` (called firs
 **Decisions**
 - **Still scoped the fix to these three functions' return values, not a rewrite of the greet/probe system.** The actual defect was narrow (a dropped promise, not a design flaw) once traced through properly; widening the change would have meant touching more shared code for no added benefit.
 
+## 44. Flights: no more refused requests, planes appear while loading, opens over Europe; `npm start` runs the API functions (2026-12-13) — Trenten
+
+**What I asked for**
+Fix the two Flights problems found on the live site: the page opened on an empty sky, and some requests failed.
+
+**What I found (live site, before the fix)**
+- **Empty first view:** the page opened centred on Chad (lat 15, lon 18) and showed "0 aircraft within 9 tiled areas." The tiles are queried around the view centre, so the busy European sky at the edge of the view was never asked for.
+- **Refused requests:** 2 of the 9 tile requests came back **HTTP 429 (Too Many Requests)**. The tiles already went one at a time, but only 150 ms apart, which is about 6 requests per second. adsb.fi's public API allows 1 per second.
+
+**What changed**
+- **`src/js/flights/api.js`:** `fetchFlightsTiles()`
+  - now waits 1.1 s between tiles (`TILE_GAP_MS`);
+  - retries a tile refused with 429 once, after 2 s, and skips it if it's refused again (the other tiles still draw);
+  - calls a new optional `onProgress` callback after every tile.
+- **`src/js/flights/main.js`:**
+  - **Opens over central Europe** (lat 46, lon 8), near the existing reset view (48, 8).
+  - **Planes appear tile by tile** while a refresh runs (`showPartial()`), and the count shows "loading 3/9" until it's done. A full 9-tile refresh now takes about 10 s, so without this the globe would sit empty that long.
+  - **During a refresh, planes from the previous one stay on screen** until their area is re-fetched, so a refresh never blanks most of the globe. The finished refresh replaces them completely.
+  - In draw-a-box mode, only planes inside the box are carried over.
+- **`serve.js`:** `/api/<name>` now runs the matching `api/<name>.js` through a small shim for `req.query`, `req.body` and `res.status().json()`.
+  - Flights now works with `npm start` (adsb.fi needs no key).
+  - `/api/chat` runs too, but returns the missing-key error unless `GROQ_API_KEY` is set in that shell.
+  - Still Node built-ins only, with nothing to install.
+- **`CLAUDE.md`:** updated the `serve.js`, `api/chat.js`, `api/flights.js` and `fetchFlightsTiles()` notes to match.
+
+**What I checked**
+- **Claude's built-in browser on `npm start`, Flights page:**
+  - After about 3 s it showed "84 within 9 tiled areas · loading 2/9."
+  - It finished at 193 aircraft, with all 9 tile requests returning 200 about 1.3 s apart (0.4 s to 11.4 s after load).
+  - No console errors.
+  - The planes were drawn over the Alps. The API's data agrees: every plane in the first tile was at 43–49°N, 4–11°E.
+- **Retry logic, tested in Node with a stubbed `fetch`:** in a 4-tile run with three 429 responses, a tile refused once was fetched again 2 s later, a tile refused twice was skipped and counted as failed, `onProgress` fired after every tile, and the results merged by `hex`.
+- **Not checked:** the draw-a-box tool after this change (it uses the same code path), phone layout (no layout changes), the deployed site.
+
+**Decisions**
+- **Slower and complete instead of fast and partly refused.** A refresh takes ~10 s instead of ~2 s, but planes start appearing after about a second, and adsb.fi's own limit is respected.
+- **Kept the 9-tile cap and the 20 s poll** as they were. The auto-spin still never triggers a refetch on its own.
 ## 45. Trade routes on the timeline: shown with the VOYAGES layer in their own years (2026-12-13) — Trenten
 
 **What I asked for**
@@ -1362,3 +1399,37 @@ Carry on with the next step of the plan: join Angie's trade routes (entry 35) wi
 - **Additive, so Angie's chat feature works exactly as before.** A route opened through the chat (or a list click, which gives the same reply) stays until the next unrelated question, even in other years. A route shown because of the timeline follows the date and the VOYAGES toggle.
 - **The spice dates describe the line, not the whole trade.** Showing a Malacca–Venice line in 300 CE would be wrong, because Malacca didn't exist yet. The `why` field says this.
 - **No separate TRADE ROUTES button.** VOYAGES now means "historical routes", which keeps the banner from growing.
+
+## 46. Small-screen check of the newest features: Flights land fill, data credit, RANDOM DATE on phones (2026-12-13) — Trenten
+
+**What I asked for**
+Carry on with the next step of the plan: check the features added since the last phone pass (entries 30–43) on phone, tablet and landscape sizes, and fix what's broken.
+
+**What I checked (Claude's built-in browser, `npm start`, latest `main`)**
+- **Sizes:** phone 375×812, tablet 768×1024, landscape phone 812×375. Before and after the fixes, there was no sideways or vertical overflow on either page at any of them.
+- **Explore:**
+  - Nav (Explore/Weather/Flights), the layer bar, the eras tab and the timeline all fit.
+  - The chat opens full-screen on the phone.
+  - "Take me to the Krakatau eruption" jumped to 27 Aug 1883 and showed the record.
+  - "Take me to Tokyo" needs the AI service, which this branch's `npm start` doesn't run (that change is in the Flights PR), so it showed "HTTP 404" as designed.
+- **Found three problems:**
+  1. **Flights: land drawn as a flat bright cyan fill** on the phone and landscape phone (the tablet was fine). `earth-body.js`, split out of `app.js` for Flights, kept a fixed 2.5 px land-dot size. Explore shrinks its dots on small globes since entry 23, so on a ~170 px globe Explore was fine, but Flights' 230,000 dots merged into a solid fill.
+  2. **Flights: the adsb.fi credit was hidden at 900 px and narrower,** along with the side panel. adsb.fi's terms ask every use to cite them with a link.
+  3. **RANDOM DATE was hidden at 900 px and narrower,** so phone and tablet users couldn't use it.
+
+**What changed**
+- **`src/js/earth-body.js`:** the land-dot size now follows the same rule as `app.js` (`2.5 × √zoom × clamp(globe radius / 320, 0.5, 1)`). Large globes are unchanged.
+- **`src/css/flights.css`:** on narrow screens the credit is one small centred line at the bottom instead of being hidden.
+- **`src/css/style.css`:** on narrow screens RANDOM DATE sits at the right, just above the HISTORICAL ERAS tab's row, with no overlap at any of the three sizes (phone: button 542–571 px, tab 584–614 px). The preview text is capped at 52vw.
+
+**After the fixes**
+- **Flights:** the land shows the dotted look on phone and landscape, and the credit line is visible on both.
+- **RANDOM DATE on the phone:** it worked end to end (jumped to 10 July 624 BCE in Yinchuan, opened the chat with the nearest NOAA record).
+- **Desktop 1440×900 unchanged:** Flights looks the same, and RANDOM DATE is in the same spot above the timeline.
+- No script errors.
+- **Not checked:** a real phone (still emulated sizes only), Safari and Firefox.
+
+**Noted, not changed**
+- **On phones the full-screen chat covers the globe,** so you don't see a "take me to" or RANDOM DATE jump until you close it. A "show on globe" button in the reply could help; that's a design choice for later.
+- **Flights' aircraft count and stats are still hidden on narrow screens** (the whole side panel is). Plane cards still open on tap.
+- **The "Near this date" panel is hidden below 1250 px wide,** so it's missing on 1024–1250 px laptops and tablets in landscape, along with the Titanic and trade-route rows.

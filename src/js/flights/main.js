@@ -38,10 +38,11 @@ function drawStars() {
 drawStars(); addEventListener("resize", drawStars);
 
 /* ---------- globe ---------- */
-// lat 15 (not a polar-ish 48) so the first view shows the globe's middle, like the Explore page's own
-// default (lat 12) -- lon 18 keeps Europe/North Africa, a reasonably busy airspace, in view regardless.
+// Opens over central Europe (lat 46, lon 8), some of the densest ADS-B coverage there is. The live
+// aircraft tiles are queried around the view centre, so the old default (lat 15, lon 18, over Chad)
+// showed "0 aircraft" on first load even with Europe on screen (log.md entry 44).
 // zmax raised from 20 to 55 so you can zoom in close enough to pick out individual nearby aircraft.
-const G = createGlobe($("globe"), {lon: 18, lat: 15, zmax: 55});
+const G = createGlobe($("globe"), {lon: 8, lat: 46, zmax: 55});
 // same "hologram" look as the Explore page (dotted land, body shader, atmosphere, graticule,
 // coastlines/borders) -- factored out of app.js into earth-body.js so this page gets the real
 // look instead of a plain lit sphere, without pulling in Explore's events/voyages/wind/timeline.
@@ -145,22 +146,25 @@ let aircraft = [], fetchedAt = 0, loading = false, selected = null, tilesUsed = 
 async function refresh() {
   if (loading || document.hidden) return;
   loading = true;
+  refreshPrev = aircraft;
   try {
     let list, t, pts;
     if (boxActive) {
       const tiled = boxTilePoints(boxActive);
       pts = tiled.pts;
-      const res = await fetchFlightsTiles(pts, tiled.distNm);
-      t = res.t;
       // tiles are circles poking out past the box's straight edges -- clip back down to the box itself
-      list = res.list.filter(a => a.lat >= boxActive.minLat && a.lat <= boxActive.maxLat
-        && a.lon >= boxActive.minLon && a.lon <= boxActive.maxLon);
+      const box = boxActive, inBox = l => l.filter(a => a.lat >= box.minLat && a.lat <= box.maxLat
+        && a.lon >= box.minLon && a.lon <= box.maxLon);
+      refreshPrev = inBox(refreshPrev); // planes outside a newly drawn box shouldn't linger while it loads
+      const res = await fetchFlightsTiles(pts, tiled.distNm, p => showPartial(inBox(p.list), p, pts.length));
+      t = res.t; list = inBox(res.list);
     } else {
       pts = tilePoints(G.view.lat, G.view.lon);
-      const res = await fetchFlightsTiles(pts, RADIUS_NM);
+      const res = await fetchFlightsTiles(pts, RADIUS_NM, p => showPartial(p.list, p, pts.length));
       t = res.t; list = res.list;
     }
     aircraft = list; fetchedAt = t; tilesUsed = pts.length;
+    $("stCountSub").dataset.loading = "";
     if (selected) { selected = aircraft.find(a => a.hex === selected.hex) || null; renderCard(); }
     updateStats();
   } catch (e) {
@@ -169,6 +173,17 @@ async function refresh() {
   } finally {
     loading = false;
   }
+}
+// draw planes tile by tile while a refresh is still running (each tile is ~1.1 s apart, see api.js)
+// keeps the previous refresh's planes (by hex) until their tile is re-fetched, so a poll doesn't blank
+// most of the globe for the ~10 s a full refresh takes; the final result replaces them entirely
+let refreshPrev = [];
+function showPartial(list, p, n) {
+  const seen = new Set(list.map(a => a.hex));
+  aircraft = p.done < p.total ? list.concat(refreshPrev.filter(a => !seen.has(a.hex))) : list; fetchedAt = p.t; tilesUsed = n;
+  if (selected) { selected = aircraft.find(a => a.hex === selected.hex) || selected; renderCard(); }
+  $("stCountSub").dataset.loading = p.done < p.total ? `loading ${p.done}/${p.total}` : "";
+  updateStats();
 }
 let refreshTimer = null;
 const scheduleRefresh = delay => { clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, delay); };
@@ -194,6 +209,7 @@ function updateStats() {
   $("stCount").textContent = fmt(aircraft.length);
   $("stCountSub").textContent = boxActive ? "in drawn area"
     : tilesUsed > 1 ? `within ${tilesUsed} tiled areas` : `within ${RADIUS_NM} nmi`;
+  if ($("stCountSub").dataset.loading) $("stCountSub").textContent += ` · ${$("stCountSub").dataset.loading}`;
   if (aircraft.length) {
     const fastest = aircraft.reduce((b, a) => (a.spd || 0) > (b.spd || 0) ? a : b);
     const altOf = a => a.alt === "ground" ? -1 : (a.alt ?? -1);
