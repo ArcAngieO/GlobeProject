@@ -17,6 +17,11 @@
 // track (an estimate, labelled as one). A track entry's optional `who` names whoever the marker follows from
 // there on (e.g. the boat party after the ship sank). `focus` is the date/point "Near this date" jumps to;
 // `shipSrc`/`shipNote` are the sources and note on the ship marker's card.
+//
+// Chat (log.md entry 49): a question naming one of the voyage's `keywords` is answered from this file,
+// never by the AI model. `ask` picks which point the answer is about: the first entry with a word in the
+// question wins (whole words, so list "sank" and "sink" separately), otherwise `focus.point`. `date` is
+// where the timeline goes for that answer (default: the point's own `date`, then `focus.date`).
 const VOYAGES=[
 {
   id:"titanic-1912",
@@ -24,6 +29,17 @@ const VOYAGES=[
   ship:"RMS Titanic",
   from:{y:1912,m:4,d:10}, to:{y:1912,m:4,d:15},
   focus:{date:"1912-04-14",point:"collision"},
+  keywords:["titanic","rms titanic"],
+  ask:[
+    {words:["wreck","wreckage","found","discovered","seabed","sea floor","seafloor","lies","rest","resting","ballard"],point:"stern",date:"1912-04-15"},
+    {words:["sank","sink","sinking","sunk","went down"],point:"sinking",date:"1912-04-15"},
+    {words:["distress","cqd","sos","radio","radioed","wireless","carpathia","rescue","rescued"],point:"cqd",date:"1912-04-15"},
+    {words:["warning","warnings","warned","ice report","ice reports","californian"],point:"ice-californian",date:"1912-04-14"},
+    {words:["iceberg","hit","struck","strike","collision","collided"],point:"collision",date:"1912-04-14"},
+    {words:["new york","destination","heading","bound","arrive","arrival","pier"],point:"pier59",date:"1912-04-14"},
+    {words:["cherbourg"],point:"cherbourg",date:"1912-04-10"},
+    {words:["queenstown","cobh","ireland"],point:"queenstown",date:"1912-04-11"},
+    {words:["southampton","depart","departed","left","leave","start","started","began","sailed from","maiden"],point:"southampton",date:"1912-04-10"}],
   shipSrc:["halpernTrack","senate"],
   shipNote:"Ship's position for the selected day, placed from the recorded and reconstructed positions along the track.",
   summary:"Southampton → Cherbourg → Queenstown → New York. Struck an iceberg at 11:40 p.m. ship's time on 14 April 1912 and sank at 2:20 a.m. on 15 April; about 1,500 people died.",
@@ -125,6 +141,18 @@ const VOYAGES=[
   date: "1915-11-21",
   point: "sinking"
  },
+ keywords: ["endurance expedition","the endurance","endurance ship","ship endurance","shackleton","shackletons","imperial trans antarctic","trans antarctic expedition","james caird","elephant island","worsley"],
+ ask: [
+  {words:["wreck","wreckage","found","discovered","seabed","sea floor","seafloor","lies","rest","resting","2022","endurance22"],point:"wreck"},
+  {words:["sank","sink","sinking","sunk","went down"],point:"sinking"},
+  {words:["abandon","abandoned","crushed","crush"],point:"abandon"},
+  {words:["trapped","stuck","beset","frozen","froze","ice","pack"],point:"beset"},
+  {words:["elephant island","point wild","cape valentine","rescue","rescued","yelcho"],point:"pointwild"},
+  {words:["james caird","boat journey","open boat","boat","boats","king haakon"],point:"kinghaakon"},
+  {words:["south georgia","stromness","crossing","crossed","walk","walked","mountains"],point:"stromness"},
+  {words:["grytviken","whaling station"],point:"grytviken"},
+  {words:["buenos aires"],point:"buenosaires"},
+  {words:["plymouth","depart","departed","left","leave","start","started","began"],point:"plymouth"}],
  summary: "Plymouth → Buenos Aires → South Georgia → the Weddell Sea. Trapped in the pack ice on 19 January 1915, crushed and abandoned on 27 October, sank on 21 November 1915; all 28 men survived after the boat journeys to Elephant Island and South Georgia.",
  shipNote: "Placed on the track for the selected date: at a logged position on its own date, otherwise in proportion between the two nearest dated positions (an estimate). Hidden where the sources give no positions.",
  sources: {

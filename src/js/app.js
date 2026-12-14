@@ -736,12 +736,39 @@ function showVoyagePoint(h){
   $("locHeroTitle").innerHTML=`${p.name}<br><span>${v.name}</span>`;
   $("locHeroDesc").textContent=v.summary;
 }
-window.showVoyageById=(id,pointId)=>{const o=VOY.find(x=>x.v.id===id);if(!o)return;
+window.showVoyageById=(id,pointId,date)=>{const o=VOY.find(x=>x.v.id===id);if(!o)return;
   pointId=pointId||o.v.focus?.point;
-  const f=o.v.focus?.date?.split("-").map(Number),d=f?{y:f[0],m:f[1],d:f[2]}:o.v.from;
+  // timeline date: the one asked for, else the point's own date, else the voyage's focus date
+  date=date||o.P[pointId]?.date||o.v.focus?.date;
+  const f=date?.split("-").map(Number),d=f?{y:f[0],m:f[1],d:f[2]}:o.v.from;
   if(d.y<yearMin||d.y>yearMax){const era=ERAS.find(x=>d.y>=x.ymin&&d.y<=x.ymax)||ERAS[ERAS.length-1];yearMin=era.ymin;yearMax=era.ymax;rebuildHist(yearMin,yearMax);rebuildTicks(yearMin,yearMax)}
   S.y=d.y;S.m=d.m;S.d=d.d;update();const p=o.P[pointId];if(p){showVoyagePoint({o,p:{...p,_v:vec(p.lat,p.lon)}});flyTo(p.lat,p.lon,2.5)}};
 initVoyages();
+/* ---------- chat about a voyage (log.md entry 49) ----------
+   A question naming a voyage's `keywords` is answered here from voyages.js and never sent to the model,
+   so it can't come back with invented positions -- the same rule as trade routes. `ask` picks the point. */
+function matchVoyage(text){
+  if(typeof VOYAGES==="undefined")return null;
+  const t=normWords(text),v=VOYAGES.find(v=>(v.keywords||[]).some(k=>t.includes(normWords(k))));
+  if(!v)return null;
+  const a=(v.ask||[]).find(a=>a.words.some(w=>t.includes(normWords(w))));
+  return {v,point:a?.point||v.focus?.point,date:a?.date};
+}
+const voyDateStr=d=>`${d.d} ${MONTHS_LONG[d.m-1]} ${d.y}`;
+const voyPos=p=>`${Math.abs(p.lat).toFixed(2)}°${p.lat<0?"S":"N"}, ${Math.abs(p.lon).toFixed(2)}°${p.lon<0?"W":"E"}`;
+function voyageReply({v,point,date}){
+  showVoyageById(v.id,point,date);
+  // the chat reply carries everything the card would (and the sources); don't stack the card on top of it
+  if(shownVoyage)clearProbe();
+  if(chatOpen)lastChatDate=ds(); // so the chat doesn't greet again as if the user had moved the date
+  const p=v.points.find(x=>x.id===point);
+  const topics=(v.ask||[]).map(a=>a.words[0]).filter(w=>!/^(depart|left)$/.test(w)).slice(0,8).join(", ");
+  return `${bold(esc(v.name))}: ${voyDateStr(v.from)} – ${voyDateStr(v.to)}.<br><br>${esc(v.summary)}`
+    +(p?`<div class="pc-src mono" style="margin-top:10px">SHOWN ON THE GLOBE</div>${bold(esc(p.name))}<br>${esc(p.when)} · ${voyPos(p)}`
+      +`<br><b class="cert cert-${p.certainty}">${esc(VOY_CERT[p.certainty]||p.certainty)}</b><br>${esc(p.note)}`
+      +`<div class="pc-src mono">SOURCES</div>${(p.src||[]).map(k=>v.sources[k]).filter(Boolean).map(s=>`<a class="pc-srcl" href="${s.url}" target="_blank" rel="noopener">${esc(s.title)} ↗</a>`).join("")}`:"")
+    +`<div class="mono" style="font-size:10px;color:#86aebd;margin-top:8px">FROM THE APP'S SOURCED VOYAGE DATA, NOT THE AI MODEL · ALSO ASK ABOUT: ${esc(topics.toUpperCase())}</div>`;
+}
 
 /* =====================================================================
    TRADE ROUTES — src/data/traderoutes.js
@@ -1344,6 +1371,8 @@ async function timeTravel(q){
   // getAIResponse() uses -- "take me to the spice trade" should draw it just like asking about it would
   const tr=typeof TRADE_ROUTES!=="undefined"&&matchTradeRoute(rest);
   if(tr)return `Taking you to ${tradeRouteReply(tr)}`;
+  const vm=matchVoyage(rest); // a named voyage: the sourced data, never the model (log.md entry 49)
+  if(vm){if(currentTradeRoute)clearTradeRoute();return `Taking you to ${voyageReply(vm)}`}
   if(currentTradeRoute)clearTradeRoute(); // a different "take me to": stop showing the old route
   if(EV.length){
     const f=parseQuestion(rest);
@@ -1394,6 +1423,9 @@ async function getAIResponse(q){
   const tr=typeof TRADE_ROUTES!=="undefined"&&matchTradeRoute(q);
   if(tr)return tradeRouteReply(tr);
   if(currentTradeRoute)clearTradeRoute(); // a new, unrelated question: stop showing the old route
+  // named voyage (src/data/voyages.js): same rule -- answered from the sourced data, never the model
+  const vm=matchVoyage(q);
+  if(vm)return voyageReply(vm);
   const t=q.toLowerCase(),e=currentEvent;
   // deterministic intents about the NOAA event currently in view, if any
   if(e&&/\b(where|location)\b/.test(t)&&!/\b(quake|erupt|volcan|tsunami)/.test(t))
