@@ -1323,3 +1323,37 @@ It only awaited `openChat()`'s own `greet()` call. But `setProbe()` (called firs
 
 **Decisions**
 - **Still scoped the fix to these three functions' return values, not a rewrite of the greet/probe system.** The actual defect was narrow (a dropped promise, not a design flaw) once traced through properly; widening the change would have meant touching more shared code for no added benefit.
+
+## 46. Small-screen check of the newest features: Flights land fill, data credit, RANDOM DATE on phones (2026-12-13) — Trenten
+
+**What I asked for**
+Carry on with the next step of the plan: check the features added since the last phone pass (entries 30–43) on phone, tablet and landscape sizes, and fix what's broken.
+
+**What I checked (Claude's built-in browser, `npm start`, latest `main`)**
+- **Sizes:** phone 375×812, tablet 768×1024, landscape phone 812×375. Before and after the fixes, there was no sideways or vertical overflow on either page at any of them.
+- **Explore:**
+  - Nav (Explore/Weather/Flights), the layer bar, the eras tab and the timeline all fit.
+  - The chat opens full-screen on the phone.
+  - "Take me to the Krakatau eruption" jumped to 27 Aug 1883 and showed the record.
+  - "Take me to Tokyo" needs the AI service, which this branch's `npm start` doesn't run (that change is in the Flights PR), so it showed "HTTP 404" as designed.
+- **Found three problems:**
+  1. **Flights: land drawn as a flat bright cyan fill** on the phone and landscape phone (the tablet was fine). `earth-body.js`, split out of `app.js` for Flights, kept a fixed 2.5 px land-dot size. Explore shrinks its dots on small globes since entry 23, so on a ~170 px globe Explore was fine, but Flights' 230,000 dots merged into a solid fill.
+  2. **Flights: the adsb.fi credit was hidden at 900 px and narrower,** along with the side panel. adsb.fi's terms ask every use to cite them with a link.
+  3. **RANDOM DATE was hidden at 900 px and narrower,** so phone and tablet users couldn't use it.
+
+**What changed**
+- **`src/js/earth-body.js`:** the land-dot size now follows the same rule as `app.js` (`2.5 × √zoom × clamp(globe radius / 320, 0.5, 1)`). Large globes are unchanged.
+- **`src/css/flights.css`:** on narrow screens the credit is one small centred line at the bottom instead of being hidden.
+- **`src/css/style.css`:** on narrow screens RANDOM DATE sits at the right, just above the HISTORICAL ERAS tab's row, with no overlap at any of the three sizes (phone: button 542–571 px, tab 584–614 px). The preview text is capped at 52vw.
+
+**After the fixes**
+- **Flights:** the land shows the dotted look on phone and landscape, and the credit line is visible on both.
+- **RANDOM DATE on the phone:** it worked end to end (jumped to 10 July 624 BCE in Yinchuan, opened the chat with the nearest NOAA record).
+- **Desktop 1440×900 unchanged:** Flights looks the same, and RANDOM DATE is in the same spot above the timeline.
+- No script errors.
+- **Not checked:** a real phone (still emulated sizes only), Safari and Firefox.
+
+**Noted, not changed**
+- **On phones the full-screen chat covers the globe,** so you don't see a "take me to" or RANDOM DATE jump until you close it. A "show on globe" button in the reply could help; that's a design choice for later.
+- **Flights' aircraft count and stats are still hidden on narrow screens** (the whole side panel is). Plane cards still open on tap.
+- **The "Near this date" panel is hidden below 1250 px wide,** so it's missing on 1024–1250 px laptops and tablets in landscape, along with the Titanic and trade-route rows.
