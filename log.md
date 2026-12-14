@@ -1433,3 +1433,38 @@ Carry on with the next step of the plan: check the features added since the last
 - **On phones the full-screen chat covers the globe,** so you don't see a "take me to" or RANDOM DATE jump until you close it. A "show on globe" button in the reply could help; that's a design choice for later.
 - **Flights' aircraft count and stats are still hidden on narrow screens** (the whole side panel is). Plane cards still open on tap.
 - **The "Near this date" panel is hidden below 1250 px wide,** so it's missing on 1024–1250 px laptops and tablets in landscape, along with the Titanic and trade-route rows.
+
+## 47. Refreshed the NOAA event data; merge check of PRs #22–#24; app.js refactor deferred (2026-12-13) — Trenten
+
+**What I asked for**
+All changes are merged in, carry on.
+
+**Merge check**
+- **PRs #23 and #24 are merged, and their code is on `main` and live.** On the live site in 1450 the three trade routes are listed and RANDOM DATE is present, with no script errors.
+- **PR #22 (Flights) was still open.** `main` had been merged into its branch to resolve the conflict, but the pull request itself wasn't merged.
+- **Entry 46 had been dropped from `log.md`.** Resolving the `log.md` conflict while merging PR #23 kept only entry 45. I restored entry 46 on the Flights branch (commit "Restore log.md entry 46…"), so merging PR #22 brings in entries 44 and 46 in order.
+- **Tested `main` + PR #22 together locally:**
+  - Flights reached 241 aircraft after 7 of 9 tiles, with every tile request returning 200.
+  - Explore lists the 3 trade routes in 1450, the Titanic card opens, and RANDOM DATE is present.
+  - No script errors.
+
+**What changed**
+- **`src/data/events.js`,** regenerated with `node scripts/fetch-ncei.js` (65 s). Still 9,124 events: 6,635 earthquakes, 903 eruptions, 1,586 tsunamis. NOAA has published nothing newer than the 18 Nov 2026 tsunami off New Zealand's North Island. NOAA did correct 6 existing records:
+  - **1899 Cape Yakataga, Alaska earthquake:** M7.8 → M7.4, moved from 60, -140 to 58.62, -139.07 (the separate M8.2 record for the same sequence is unchanged);
+  - **1950 Colombia earthquake:** place name "Anboledas" → "Arboledas";
+  - **1662 Hiuganada, Japan earthquake:** an MMI 9 intensity value added;
+  - **tsunami run-up counts:** 1662 Hiuganada 6 → 7, 1755 Lisbon 128 → 141, 2017 Santa Marta 7 → 8.
+
+**What I checked**
+- The page loads all 9,124 events.
+- `searchEvents()` finds the corrected Yakataga (M7.4 at 58.62, -139.07) and Arboledas records.
+- The stats show 249 events within ±4 years and 5,721 in the Modern era.
+- No script errors.
+
+**Decisions**
+- **Deferred moving `app.js` onto `globe-core.js` / `earth-body.js`** (the cleanup step of the plan).
+  - Explore's globe code is about 450 lines interleaved with the wind overlay, state-border hover, 10m deep-zoom loading, the probe and the render loop. `globe-core.js` covers only part of that.
+  - The site would look the same afterwards.
+  - Angie is actively editing `app.js`, so a rewrite of its core would likely conflict with her work.
+  - It's worth doing in a quiet week, agreed with her first.
+- **This branch is built on the Flights branch** so that `log.md` continues 44 → 47 without another conflict. Once PR #22 is merged, this PR shows only its own change.
