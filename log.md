@@ -1536,3 +1536,20 @@ All changes are merged in, carry on.
 **Decisions**
 - **Every voyage question is answered from the data, even ones the data can't fully answer** (e.g. "how many died on the Titanic?" gets the summary, which does say about 1,500). This is the same trade-off as trade routes: an incomplete but sourced answer beats a model reply that might state positions confidently and wrongly.
 - **"Endurance" alone isn't a keyword**, because it's a common word; "the endurance", "shackleton", "james caird" and so on are. A sentence like "the endurance of the empire" would still match. That's rare enough to accept for now.
+
+## 50. Demo video script in demo/ (2026-12-16) — Angie
+
+**What I asked for**
+A demo video for the Artifact 5 assignment (60-120 seconds, captions, made by a script committed in `demo/`).
+
+**What changed**
+- New `demo/record.js`, `demo/package.json`, `demo/README.md`, `demo/.gitignore`. The script opens the live site, records Explore, Weather and Flights (beta) with captions, and writes `demo/terra-demo.mp4`. Its dependencies (Playwright, ffmpeg-static) stay inside `demo/`; the site still has none.
+- Written by Claude in a claude.ai chat, after a Claude Code attempt that Angie asked to have replaced. `demo/raw/` holds recordings left from that attempt and is ignored by git.
+
+**What I checked**
+- A full run against a local copy of the site with stand-in weather and flight data wrote a 116-second video. The machine had no GPU, so some clicks overran their time slots; the timeline, events, chat and random steps were rechecked without recording and worked.
+- **Not checked:** a run on Angie's computer or against the live site, and the final video.
+
+**Decisions**
+- Records with CDP screencast frames rather than Playwright's built-in video, for sharper 1080p.
+- No sound.
