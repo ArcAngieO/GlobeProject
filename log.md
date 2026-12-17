@@ -1323,3 +1323,20 @@ It only awaited `openChat()`'s own `greet()` call. But `setProbe()` (called firs
 
 **Decisions**
 - **Still scoped the fix to these three functions' return values, not a rewrite of the greet/probe system.** The actual defect was narrow (a dropped promise, not a design flaw) once traced through properly; widening the change would have meant touching more shared code for no added benefit.
+
+## 50. Demo video script in demo/ (2026-12-16) — Angie
+
+**What I asked for**
+A demo video for the Artifact 5 assignment (60-120 seconds, captions, made by a script committed in `demo/`).
+
+**What changed**
+- New `demo/record.js`, `demo/package.json`, `demo/README.md`, `demo/.gitignore`. The script opens the live site, records Explore, Weather and Flights (beta) with captions, and writes `demo/terra-demo.mp4`. Its dependencies (Playwright, ffmpeg-static) stay inside `demo/`; the site still has none.
+- Written by Claude in a claude.ai chat, after a Claude Code attempt that Angie asked to have replaced. `demo/raw/` holds recordings left from that attempt and is ignored by git.
+
+**What I checked**
+- A full run against a local copy of the site with stand-in weather and flight data wrote a 116-second video. The machine had no GPU, so some clicks overran their time slots; the timeline, events, chat and random steps were rechecked without recording and worked.
+- **Not checked:** a run on Angie's computer or against the live site, and the final video.
+
+**Decisions**
+- Records with CDP screencast frames rather than Playwright's built-in video, for sharper 1080p.
+- No sound.
